@@ -7,6 +7,7 @@ import { MOCK_STOP_MESSAGE, STATE_FILE_NAME, URL_LINE_PREFIX } from '@dismock/se
 import { DesktopChannel, type DesktopDisplay, type DesktopUpdate, type TerminalChunk } from './bridge.js';
 import { defaultLayout, findSavedDisplay, restoreLayout, MAIN_MIN_SIZE, TERMINAL_MIN_SIZE, type Layout, type SavedLayout } from './layout.js';
 import { releaseTarget } from './release.js';
+import { addToStartMenu, APP_USER_MODEL_ID, refreshStartMenu, removeFromStartMenu, startMenuStatus } from './start-menu.js';
 import { canReplace, cleanUpdate, describeUpdate, downloadUpdate, fetchLatestRelease, scheduleReplace, type GitHubRelease } from './update.js';
 
 /** 起動スクリプトが渡す、状態、添付、ウインドウの位置を保存するディレクトリ。 */
@@ -285,6 +286,15 @@ function handleIpc(): void {
     const error = await shell.openPath(file);
     if (error) throw new Error(`カバレッジの HTML を開けません: ${error}`);
   });
+  ipcMain.handle(DesktopChannel.startMenu, (event) => (fromMain(event) ? startMenuStatus() : { supported: false, added: false }));
+  ipcMain.handle(DesktopChannel.addToStartMenu, (event) => {
+    if (!fromMain(event)) throw new Error('この画面からは追加できません');
+    return addToStartMenu();
+  });
+  ipcMain.handle(DesktopChannel.removeFromStartMenu, (event) => {
+    if (!fromMain(event)) throw new Error('この画面からは削除できません');
+    return removeFromStartMenu();
+  });
   ipcMain.handle(DesktopChannel.terminalHistory, (event): TerminalChunk => ({
     data: terminal && event.sender === terminal.webContents ? terminalHistory : '',
     end: terminalEnd,
@@ -293,6 +303,7 @@ function handleIpc(): void {
 
 function start(): void {
   cleanUpdate(updateDir);
+  refreshStartMenu();
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.getApplicationMenu() : null);
   // 画面が使う権限は、クリップボードへの書き込みだけ。
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === 'clipboard-sanitized-write'));
@@ -336,6 +347,8 @@ if (!app.requestSingleInstanceLock()) {
     window.focus();
   });
   app.on('window-all-closed', () => app.quit());
+  // スタートメニューのショートカットと同じ ID にして、タスクバーで同じアプリとして扱わせる。
+  if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
   if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true });
   void app.whenReady().then(start);
 }
