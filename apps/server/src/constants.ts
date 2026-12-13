@@ -18,17 +18,57 @@ export const DEFAULT_PORT = 6470;
 /** `dismock serve` の testClient の API の既定のポート。 */
 export const DEFAULT_SERVE_PORT = 6471;
 
-/** `dismock serve` の testClient の API。Mock が呼び出し、Bot のプロセスがテストを実行する。 */
-export const SERVE_PATHS = {
-  /** 接続の確認。 */
-  health: '/dismock/health',
-  /** テストケースの一覧。 */
-  tests: '/dismock/tests',
-  /** テストの実行。終わるまで応答しない。 */
-  run: '/dismock/run',
-  /** 最後に実行したテストのカバレッジの HTML。 */
-  coverage: '/dismock/coverage',
+/**
+ * `dismock serve` の Bot と Mock の接続。Bot のプロセスがサーバーとして待ち受け、Mock が外向きに WebSocket で接続する。
+ * Bot の Discord の通信、テストの指示、結果の報告は、すべてこの接続で中継する。
+ */
+export const TUNNEL_PATH = '/dismock/tunnel';
+
+/** 接続の取り決めの版。合わないときは接続しない。 */
+export const TUNNEL_PROTOCOL = 1;
+
+/** 接続で送り合うメッセージの種類。 */
+export const TunnelMessage = {
+  /** Bot → Mock: 認証の問いかけ。 */
+  hello: 'hello',
+  /** Mock → Bot: 問いかけへの答えと、Mock からの問いかけ。 */
+  auth: 'auth',
+  /** Bot → Mock: Mock の問いかけへの答え。これで接続が完了する。 */
+  welcome: 'welcome',
+  /** Bot → Mock: Bot の HTTP のリクエスト。 */
+  http: 'http',
+  /** Mock → Bot: HTTP のレスポンス。 */
+  httpResponse: 'http-response',
+  /** Bot → Mock: Bot の WebSocket（Gateway）の接続。 */
+  wsOpen: 'ws-open',
+  /** WebSocket のメッセージ。どちらの向きにも送る。 */
+  wsMessage: 'ws-message',
+  /** WebSocket の切断。どちらの向きにも送る。 */
+  wsClose: 'ws-close',
+  /** Mock → Bot: テストの指示。 */
+  command: 'command',
+  /** Bot → Mock: 指示の結果。 */
+  commandResult: 'command-result',
 } as const;
+
+/** Mock から Bot への指示。 */
+export const TunnelCommand = {
+  /** テストケースの一覧。 */
+  tests: 'tests',
+  /** テストの実行。終わるまで結果を返さない。 */
+  run: 'run',
+  /** 最後に実行したテストのカバレッジの HTML。 */
+  coverage: 'coverage',
+} as const;
+
+/** 認証の署名に付ける、送り手の印。同じ問いかけへの答えを、向きを変えて使い回せないようにする。 */
+export const TUNNEL_SIGNER = { mock: 'dismock-mock', bot: 'dismock-bot' } as const;
+
+/** 1 つのメッセージの上限。添付（1 メッセージに 10MB を 10 個）を base64 で送れる大きさにする。 */
+export const TUNNEL_MAX_PAYLOAD = 256 * 1024 * 1024;
+
+/** 認証に失敗したときの close code。Gateway のトークンの不一致と同じ値。 */
+export const TUNNEL_AUTH_FAILED = 4004;
 
 /** エージェントが起動エラーを出力するときの接頭辞。画面に表示するために Mock が読み取る。 */
 export const STARTUP_ERROR_PREFIX = '起動エラー: ';

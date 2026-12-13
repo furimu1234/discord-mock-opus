@@ -61,7 +61,7 @@ export const testClient = new MyTestBotClient(client, { token: disMock.connectio
 | `seed` | すべてのテストの前に投入する初期データ |
 | `mockUrl` | Mock の URL |
 | `token` | Mock のトークン。Bot が `client.login` にトークンを渡さないときは必須 |
-| `serve` | [`dismock serve`](./cli.md#dismock-serve) の testClient の API の待ち受け（`host`, `port`） |
+| `serve` | [`dismock serve`](./cli.md#dismock-serve) の待ち受け（`host`, `port`, `cert`, `key`） |
 
 詳しくは [TestClientOptions](../api/client/interface/TestClientOptions.md) を参照してください。
 

@@ -147,6 +147,9 @@ importers:
       v8-to-istanbul:
         specifier: ^9.3.0
         version: 9.3.0
+      ws:
+        specifier: ^8.22.1
+        version: 8.22.1
     devDependencies:
       '@dismock/server':
         specifier: workspace:*
@@ -160,6 +163,9 @@ importers:
       '@types/istanbul-reports':
         specifier: ^3.0.4
         version: 3.0.4
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
 
 packages:
 

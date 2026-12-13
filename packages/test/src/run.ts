@@ -7,7 +7,7 @@ import { clock } from './clock.js';
 import { mergeCoverage, renderCoverage, startCoverage, summarize, takeCoverage, writeCoverage } from './coverage.js';
 import type { CoverageMap } from 'istanbul-lib-coverage';
 import { DEFAULT_HOST, DEFAULT_SERVE_PORT } from '#server-constants';
-import { listen, type BotSession } from './serve.js';
+import { BotTunnel, type BotSession } from './serve.js';
 import { findTests } from './spawn.js';
 
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -30,6 +30,9 @@ interface RunConfig {
   host?: string;
   /** `dismock serve` の API のポート。 */
   port?: number;
+  /** `dismock serve` の TLS の証明書と秘密鍵のファイル。 */
+  cert?: string;
+  key?: string;
 }
 
 /** エージェントから Bot のプロセスへの指示。 */
@@ -344,18 +347,33 @@ async function serveBot(testClient: TestClient | undefined): Promise<number> {
   return new Promise<number>(() => {});
 }
 
-/** `dismock serve` の Bot のプロセス。Mock からの指示を HTTP で受け取る。 */
-async function serveHttp(testClient: TestClient | undefined): Promise<number> {
-  const session = await startSession(testClient);
+/**
+ * `dismock serve` の Bot のプロセス。Bot がサーバーとして待ち受け、Mock が外向きに接続してくる。
+ * Bot は Mock の代わりに中継の窓口に接続するので、Mock が接続してから Bot を起動する。
+ */
+async function serveTunnel(testClient: TestClient | undefined): Promise<number> {
+  if (!testClient) throw new StartupError('testClient.ts が見つかりません');
   // `dismock serve` の引数、testClient の `serve` オプション、既定値の順に使う。
-  const options = testClient?.serveOptions ?? {};
+  const options = testClient.serveOptions;
   const host = config.host ?? options.host ?? DEFAULT_HOST;
   const port = config.port ?? options.port ?? DEFAULT_SERVE_PORT;
+  const cert = config.cert ?? options.cert;
+  const key = config.key ?? options.key;
   if (!Number.isInteger(port) || port < 0) throw new StartupError(`ポートが正しくありません: ${port}`);
-  if (host !== DEFAULT_HOST) console.warn(`注意: testClient の API を ${host} で待ち受けます。信頼できるネットワークだけで使ってください`);
-  const url = await listen(session, host, port);
-  console.log(`testClient の API: ${url}`);
-  console.log('管理画面の Bot プロジェクトに、この URL を追加して接続してください');
+  if (host !== DEFAULT_HOST && !cert) {
+    console.warn(`注意: ${host} で待ち受けます。通信は暗号化されないので、TLS（--cert と --key）を使うか、ファイアウォールで Mock の PC だけを許可してください`);
+  }
+  const { token } = connection();
+  const tunnel = new BotTunnel({ host, port, token, cert, key });
+  const { publicUrl, relayUrl } = await tunnel.start();
+  // Bot と testClient は、Mock の代わりに中継の窓口へ接続する。testClient の `mockUrl` より優先する。
+  runtime.overrides.url = relayUrl;
+  runtime.connection = { url: relayUrl, token };
+  console.log(`dismock serve: ${publicUrl}`);
+  console.log('Mock の管理画面の Bot プロジェクトに、この URL を追加して「接続」を押してください');
+  await tunnel.connected();
+  await testClient.connect();
+  tunnel.ready(await startSession(testClient));
   return new Promise<number>(() => {});
 }
 
@@ -366,10 +384,10 @@ async function main(): Promise<number> {
   if (config.mode === 'bot' || config.mode === 'serve' || config.coverage) await startCoverage();
   if (config.setup) await import(pathToFileURL(resolve(config.setup)).href);
   const testClient = runtime.testClient as TestClient | undefined;
+  if (config.mode === 'serve') return serveTunnel(testClient);
   await testClient?.connect();
 
   if (config.mode === 'bot') return serveBot(testClient);
-  if (config.mode === 'serve') return serveHttp(testClient);
 
   if (config.mode === 'list') {
     const files = await loadTests();

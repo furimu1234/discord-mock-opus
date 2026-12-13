@@ -48,7 +48,7 @@ DISMOCK_TOKEN=my-mock-token-0001 pnpm web
 
 ```text
 dismock test [ファイル名の一部...] [-t テスト名] [--setup testClient.ts] [--coverage]
-dismock serve [--host 127.0.0.1] [--port 6471] [--setup testClient.ts] [--watch]
+dismock serve [--host 127.0.0.1] [--port 6471] [--cert 証明書 --key 秘密鍵] [--setup testClient.ts] [--watch]
 dismock agent <プロジェクトのディレクトリ...>
 ```
 
@@ -67,29 +67,40 @@ dismock agent <プロジェクトのディレクトリ...>
 
 ### dismock serve
 
-Bot を起動し、testClient の API（HTTP）を待ち受けます。管理画面の「Bot プロジェクト」で種類を「URL」にしてこの URL を追加し、「接続」を押すと、画面からテストを実行できます。Mock は Bot のプロセスを起動しないので、開発中の Bot を自分のターミナルで動かしたまま、画面からテストできます。
+Bot をサーバーとして待ち受けさせ、Mock から接続します。管理画面の「Bot プロジェクト」で種類を「URL」にして、表示された URL を追加し、「接続」を押すと、画面からテストを実行できます。Mock は Bot のプロセスを起動しないので、開発中の Bot を自分のターミナルや別のマシン（開発サーバー）で動かしたまま、画面からテストできます。
 
 | オプション | 既定値 | 内容 |
 |---|---|---|
-| `--host` | `127.0.0.1` | API のバインド先 |
-| `--port` | `6471` | API のポート |
+| `--host` | `127.0.0.1` | 待ち受けるアドレス。別のマシンの Mock から接続するときは `0.0.0.0` など |
+| `--port` | `6471` | 待ち受けるポート |
+| `--cert`, `--key` | なし | TLS の証明書と秘密鍵のファイル。指定すると `https://` の URL になる |
 | `--setup` | 自動で探す | `testClient.ts` のパス |
 | `--watch` | なし | Bot やテストのファイルが変わると、Bot を起動し直す（Node の `--watch`）。DB は空になる |
 
 ```sh
-DISMOCK_URL=http://127.0.0.1:6470 DISMOCK_TOKEN=<Mock のトークン> npx dismock serve --watch
+DISMOCK_TOKEN=<Mock のトークン> npx dismock serve --watch
 ```
 
-`--host` と `--port` は、testClient の `serve` オプションでも指定できます。両方を指定すると引数を優先します。`--watch` は Bot を読み込む前に決まるので、引数でだけ指定できます。
+`--host`、`--port`、`--cert`、`--key` は、testClient の `serve` オプションでも指定できます。両方を指定すると引数を優先します。`--watch` は Bot を読み込む前に決まるので、引数でだけ指定できます。
 
 ```ts
 export const testClient = disMock.testClient(client, { serve: { port: 7000 } });
 ```
 
-- Mock の URL とトークンは `dismock test` と同じ順に探します（[接続先](./test-client.md#接続先)）。
-- API は Mock のトークンで認証し、ブラウザからの呼び出しは拒否します。`--host` を変更するのは、信頼できるネットワークだけにしてください。
-- テストファイルは実行と一覧の取得のたびに探し直すので、後から追加したファイルも一覧に出ます。一覧の更新は、テスト画面の再読み込みでも行えます。
-- Mock は 2 秒ごとに Bot の応答を確認し、`--watch` で起動し直したときや、止めた Bot を再び起動したときに、一覧を取得し直します。
+#### 接続のしくみ
+
+```
+Mock（PC） ──WebSocket（Mock から接続）──▶ dismock serve（Bot のプロセス）
+                                              └ Bot の REST、Gateway、テストの報告もこの接続で Mock へ
+```
+
+- Mock から Bot へ接続するので、Mock の PC のポートを開ける必要はありません。Bot が別のマシンにあるときは、そのマシンの待ち受けのポートに Mock の PC から届くようにします。
+- Bot は Mock に直接接続しません。`DISMOCK_URL` は要らず、`DISMOCK_TOKEN`（Mock のトークン）だけを指定します。トークンは `dismock test` と同じ順に探します（[接続先](./test-client.md#接続先)）。
+- 認証は、Mock と Bot が互いに Mock のトークンで署名して確かめます。トークンそのものは送りません。トークンが一致しないと接続しません。
+- Bot は Mock が接続してから起動します。Mock との接続が切れると、Mock が接続し直すのを待ちます。Mock は 2 秒ごとに接続し直し、`--watch` で Bot が起動し直したときも、つながるとテストの一覧を取得し直します。
+- インターネットを通るときは、`--cert` と `--key` で TLS にするか、ファイアウォールで Mock の PC だけを許可してください。TLS にしないと、テストのメッセージなどの内容は暗号化されません。
+- テストファイルは実行と一覧の取得のたびに探し直すので、後から追加したファイルも一覧に出ます。
+- ボイスの音声（UDP）は中継しないので、`dismock serve` の Bot の音声は流れません。
 
 ### dismock agent
 

@@ -47,6 +47,8 @@ export interface RunnerConfig {
   coverage?: boolean;
   host?: string;
   port?: number;
+  cert?: string;
+  key?: string;
   /** Bot やテストのファイルが変わると、Node の `--watch` でプロセスを起動し直す。 */
   watch?: boolean;
 }

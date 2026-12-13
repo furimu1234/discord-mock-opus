@@ -72,7 +72,7 @@ Mock 側は、本番の Discord インフラや外部ネットワークに一切
   - `/api/mock/guilds/:guildId`, `/api/mock/guilds/:guildId/roles`, `/api/mock/channels/:channelId`: サーバー、ロール、チャンネルの権限の変更
   - `/api/mock/state` & `/api/mock/reset`: モック内部状態の取得および初期化
   - `/api/mock/traffic?after=<位置>`: 直近 2000 件の Bot の通信のうち、位置より後のもの。`after` を省略すると今の位置だけを返す
-  - `/api/mock/projects`, `/api/mock/projects/start`, `/api/mock/projects/stop`: Bot プロジェクトの登録、起動、停止。URL のプロジェクトは接続と切断
+  - `/api/mock/projects`, `/api/mock/projects/start`, `/api/mock/projects/stop`: Bot プロジェクトの登録、起動、停止。URL のプロジェクトは Mock から Bot への接続と切断
   - `/api/mock/folders`: Bot プロジェクトのフォルダーの選択に使う、フォルダーの一覧の取得
 - **Gateway WebSocket エミュレーション**:
   - Opcode 1 (Heartbeat), Opcode 2 (Identify), Opcode 4 (Voice State Update), Opcode 10 (Hello) のハンドシェイク
@@ -142,10 +142,12 @@ Mock の起動時に Bot は起動しない。登録したプロジェクトの 
 ### 2.3.1. テストの実行
 - Mock は Bot やテストのプロセスを直接起動しない。testClient のエージェントがテストケースの一覧を Mock に登録し、画面の指示を受けてテストを実行する。
 - 管理画面で Bot プロジェクト（ラベルとフォルダーの絶対パス）を 1 行ずつ登録できる。Mock はそのフォルダーにインストールされた `@dismock/test` のエージェントを起動する。全起動は登録したすべてのプロジェクトをテストの一覧に出し、先頭の Bot を接続する。行の起動はそのプロジェクトを起動する。起動中の testClient が扱うプロジェクトなら Bot だけを切り替え、一覧にないプロジェクトならそのプロジェクトだけで起動し直す。接続中の行は起動できない。行の停止は接続中の Bot だけを止め、テストの一覧は残す。全停止はエージェントと Bot を止める。接続できる Bot は 1 つ。
-- **URL のプロジェクト（`dismock serve`）**: Bot を自分のコマンドで動かしたまま、画面からテストを実行する。`dismock serve` は Bot のプロセスで testClient の API（HTTP）を待ち受け、管理画面にその URL を登録して接続する。Mock は Bot のプロセスを起動せず、画面の指示（一覧の取得、実行、カバレッジの保存）を HTTP で Bot に伝え、結果はこれまでどおり Bot のプロセスが Mock へ報告する。
-  - API は既定で `127.0.0.1:6471` にバインドし（`dismock serve` の `--host`、`--port`、または `testClient` の `serve` オプション。引数を優先する）、Mock のトークンで認証する。`Origin` の付いたブラウザからの呼び出しは拒否する。パスは `apps/server/src/constants.ts` の `SERVE_PATHS`。
-  - Mock は Bot のプロセスを起動しないので、URL のプロジェクトは `127.0.0.1` 以外で起動した Mock でも登録、接続できる。接続すると Mock のトークンを URL に送るので、登録時に確認を表示する。
-  - Mock は 2 秒ごとに Bot の応答を確認する。応答がなくなると切断として扱い、再び応答すると一覧を登録し直す。`--watch` で Bot のプロセスが起動し直したときも一覧を取得し直す。切断は Mock の接続をやめるだけで、Bot のプロセスは止めない。
+- **URL のプロジェクト（`dismock serve`）**: Bot を自分のコマンドで、別のマシン（開発サーバー）でも動かしたまま、画面からテストを実行する。Bot のプロセスがサーバーとして待ち受け、Mock がクライアントとして外向きに接続する。Mock の PC はポートを開けなくてよい。
+  - `dismock serve` は既定で `127.0.0.1:6471` で待ち受ける（`--host`、`--port`、または `testClient` の `serve` オプション。引数を優先する）。`--cert` と `--key`（または `serve` の `cert`、`key`）で TLS にする。管理画面にその URL を登録して「接続」を押すと、Mock が `TUNNEL_PATH` に WebSocket で接続する。取り決めは `apps/server/src/constants.ts` の `Tunnel*`。
+  - 認証は、互いに相手の乱数に Mock のトークンで署名して確かめる（HMAC-SHA256）。トークンそのものは送らない。トークンが一致しなければ close code 4004 で閉じる。Bot はブラウザからの接続（`Origin` 付き）を拒否する。
+  - Bot は Mock の代わりに、自分のプロセスの中の中継の窓口（`127.0.0.1` の空いたポート）に接続する。REST、Gateway、テストの報告はこの接続で Mock へ中継し、Mock は自分自身へ送る。Mock の URL を指す値（Gateway の URL、添付の URL）は中継の窓口の URL に置き換える。ボイスの音声（UDP）は中継しない。
+  - Bot は Mock が接続してから起動する。Mock との接続が切れると Bot の Gateway を閉じて、Mock が接続し直すのを待つ。Mock は切れると 2 秒ごとに接続し直し、つながると一覧を登録し直す。切断は Mock の接続をやめるだけで、Bot のプロセスは止めない。
+  - Mock は Bot のプロセスを起動しないので、URL のプロジェクトは `127.0.0.1` 以外で起動した Mock でも登録、接続できる。登録時に、Mock からその URL に接続することを確認する。
   - フォルダーのプロジェクトのエージェントと同時には接続しない。どちらかを起動すると、もう一方を止める（切断する）。全起動はフォルダーのプロジェクトを起動し、フォルダーがなければ先頭の URL のプロジェクトに接続する。
 - Mock が起動したエージェントの起動エラーでは Mock を終了せず、管理画面にエラーを表示する。ラベルは画面のプロジェクトの一覧に表示する。`pnpm test` の testClient が接続している間は、画面から起動できない。
 - エージェントは選択中のプロジェクトの Bot を接続したままにし、テストはその Bot のプロセスの中で実行する。画面でプロジェクトを切り替えると、そのプロジェクトの Bot に接続を切り替える。
