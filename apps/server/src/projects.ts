@@ -67,7 +67,7 @@ export class ProjectLauncher {
     private readonly url: () => string,
   ) {
     this.enabled = LOOPBACK_HOSTS.includes(host);
-    this.remote = new RemoteBot(store, tests);
+    this.remote = new RemoteBot(store, tests, url);
     // どのような理由で終了しても、エージェントと Bot を残さない。
     process.on('exit', this.kill);
   }

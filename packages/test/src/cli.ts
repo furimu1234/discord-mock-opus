@@ -1,11 +1,12 @@
 import { parseArgs } from 'node:util';
+import { resolve } from 'node:path';
 import { DEFAULT_SERVE_PORT } from '#server-constants';
 import { runAgent } from './agent.js';
 import { findProjectDir, findSetup, findTests, spawnRunner } from './spawn.js';
 
 const USAGE = `使い方:
   dismock test [ファイル名の一部...] [-t テスト名] [--setup testClient.ts] [--coverage]
-  dismock serve [--host 127.0.0.1] [--port ${DEFAULT_SERVE_PORT}] [--setup testClient.ts] [--watch]
+  dismock serve [--host 127.0.0.1] [--port ${DEFAULT_SERVE_PORT}] [--cert 証明書 --key 秘密鍵] [--setup testClient.ts] [--watch]
   dismock agent [--label 表示名...] <プロジェクトのディレクトリ...>`;
 
 const { values, positionals } = parseArgs({
@@ -16,6 +17,8 @@ const { values, positionals } = parseArgs({
     coverage: { type: 'boolean' },
     label: { type: 'string', multiple: true },
     host: { type: 'string' },
+    cert: { type: 'string' },
+    key: { type: 'string' },
     port: { type: 'string' },
     watch: { type: 'boolean' },
   },
@@ -49,7 +52,7 @@ if (command === 'agent' && rest.length > 0) {
   const host = values.host;
   const child = spawnRunner(
     cwd,
-    { mode: 'serve', files: findTests(cwd), setup: values.setup ?? findSetup(cwd), host, port, watch: values.watch },
+    { mode: 'serve', files: findTests(cwd), setup: values.setup ?? findSetup(cwd), host, port, cert: values.cert && resolve(values.cert), key: values.key && resolve(values.key), watch: values.watch },
     'inherit',
   );
   // `dismock serve` を止めたときに、Bot のプロセスを残さない。

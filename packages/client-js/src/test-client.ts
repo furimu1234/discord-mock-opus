@@ -49,12 +49,16 @@ export interface TestSeed extends SeedInput {
   db?: DbSeed;
 }
 
-/** `dismock serve` の testClient の API の待ち受け。`dismock serve` の引数を指定すると、引数を優先する。 */
+/** `dismock serve` の待ち受け。Mock がこの URL に接続する。`dismock serve` の引数を指定すると、引数を優先する。 */
 export interface ServeOptions {
   /** バインド先。既定は `127.0.0.1`。変更するのは、信頼できるネットワークだけにする。 */
   host?: string;
   /** ポート。既定は `6471`。 */
   port?: number;
+  /** TLS の証明書のファイル。`key` と一緒に指定すると、Mock は `https://` の URL で接続する。 */
+  cert?: string;
+  /** TLS の秘密鍵のファイル。 */
+  key?: string;
 }
 
 /** {@link testClient} のオプション。 */
@@ -75,7 +79,7 @@ export interface TestClientOptions {
   /** すべてのテストの前に投入する初期データ。 */
   seed?: TestSeed;
   /**
-   * `dismock serve` で起動したときの testClient の API の待ち受け。`dismock test` と画面からの起動では使わない。
+   * `dismock serve` で起動したときの待ち受け。`dismock test` と画面からの起動では使わない。
    *
    * @example
    * ```ts

@@ -78,7 +78,7 @@ function ProjectsSection({ state, tests, call, onConfirm }: {
     onConfirm({
       title: 'Bot プロジェクトの追加',
       message: isUrl
-        ? `接続すると、この URL に Mock のトークンを送ります。自分で起動した \`dismock serve\` の URL だけを追加してください（${value}）`
+        ? `接続すると、この URL の Bot に Mock から接続し、Bot の通信を中継します。自分で起動した \`dismock serve\` の URL だけを追加してください（${value}）`
         : `起動するとこのフォルダーのコードを PC 上で実行します。信頼できるフォルダーだけを追加してください（${value}）`,
       confirmLabel: '追加',
       action: () => api.post('/projects', isUrl ? { label, url: value } : { label, dir: value }).then(() => {
@@ -134,7 +134,7 @@ function ProjectsSection({ state, tests, call, onConfirm }: {
                 })}>×</button>
               <span>{project.label}</span>
               {active && <small>接続中</small>}
-              {remoteRow && !remote.connected && <small>応答を待っています</small>}
+              {remoteRow && !remote.connected && <small>接続し直しています</small>}
               <code className="project-dir">{project.dir ?? project.url}</code>
               <button className="card-button" aria-label={`${project.label} を${project.url ? '接続' : '起動'}`}
                 disabled={!canStartProjects(tests, project) || active}
