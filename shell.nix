@@ -49,6 +49,8 @@ pkgs.mkShell {
     pkgs.ffmpeg-headless
     # 配布用のビルド（pnpm dist）で、Mac の実行ファイルに署名する。
     pkgs.rcodesign
+    # 配布用のビルド（pnpm dist）で、Windows のインストーラーを作る。
+    pkgs.nsis
   ];
 
   shellHook = ''

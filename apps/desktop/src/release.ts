@@ -28,6 +28,17 @@ export function releaseTarget(platform: string, arch: string): ReleaseTarget | u
   );
 }
 
+/**
+ * Windows のインストーラーが配布版のフォルダーに置くアンインストーラー。
+ * これがあるフォルダーの exe はインストールしたもので、状態は exe のフォルダーではなく `%APPDATA%\dismock` に保存する。
+ */
+export const RELEASE_UNINSTALLER = 'uninstall.exe';
+
+/** Windows のインストーラーのファイル名。 */
+export function releaseInstallerName(version: string, target: ReleaseTarget): string {
+  return `${RELEASE_NAME}-${version}-${target}-setup.exe`;
+}
+
 /** 配布物のファイル名。Linux は実行権限を残すため tar.gz、それ以外は zip。 */
 export function releaseArchiveName(version: string, target: ReleaseTarget): string {
   return `${RELEASE_NAME}-${version}-${target}.${RELEASE_TARGETS[target].os === 'linux' ? 'tar.gz' : 'zip'}`;

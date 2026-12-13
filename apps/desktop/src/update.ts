@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DesktopUpdate, DesktopUpdateProgress } from './bridge.js';
-import { RELEASE_NAME, RELEASE_REPOSITORY, type ReleaseTarget, releaseArchiveName } from './release.js';
+import { RELEASE_NAME, RELEASE_REPOSITORY, type ReleaseTarget, releaseArchiveName, releaseInstallerName } from './release.js';
 
 const LATEST_RELEASE_API = `https://api.github.com/repos/${RELEASE_REPOSITORY}/releases/latest`;
 /** GitHub の API は User-Agent を求める。利用者の情報は入れず、製品名だけを送る。 */
@@ -60,10 +60,10 @@ export async function fetchLatestRelease(): Promise<GitHubRelease> {
   return (await response.json()) as GitHubRelease;
 }
 
-/** この PC 向けの配布物と、その SHA-256。どちらかがなければ `undefined`。 */
-function findAsset(release: GitHubRelease, target: ReleaseTarget | undefined) {
+/** この PC 向けの配布物と、その SHA-256。どちらかがなければ `undefined`。インストールした版はインストーラー、それ以外は zip。 */
+function findAsset(release: GitHubRelease, target: ReleaseTarget | undefined, installed: boolean) {
   if (!target) return undefined;
-  const name = releaseArchiveName(versionOf(release), target);
+  const name = (installed ? releaseInstallerName : releaseArchiveName)(versionOf(release), target);
   const asset = release.assets.find((candidate) => candidate.name === name);
   const sha256 = SHA256_DIGEST.exec(asset?.digest ?? '')?.[1];
   return asset && sha256 ? { asset, sha256 } : undefined;
@@ -77,6 +77,7 @@ export function describeUpdate(
   release: GitHubRelease,
   target: ReleaseTarget | undefined,
   replaceable: boolean,
+  installed: boolean,
 ): DesktopUpdate {
   const latest = versionOf(release);
   return {
@@ -85,7 +86,7 @@ export function describeUpdate(
     available: compareVersions(latest, current) > 0,
     notes: release.body ?? '',
     url: release.html_url,
-    installable: replaceable && Boolean(findAsset(release, target)),
+    installable: replaceable && Boolean(findAsset(release, target, installed)),
   };
 }
 
@@ -101,19 +102,21 @@ function assertWritable(dir: string): void {
 }
 
 /**
- * 配布物をダウンロードして SHA-256 を照合し、`workDir` に展開する。
- * 展開した配布版のフォルダーを返す。
+ * 配布物をダウンロードして SHA-256 を照合する。
+ * zip は `workDir` に展開して配布版のフォルダーを返し、インストーラーはそのファイルを返す。
  */
 export async function downloadUpdate(
   release: GitHubRelease,
   target: ReleaseTarget | undefined,
   installDir: string,
   workDir: string,
+  installed: boolean,
   onProgress: (progress: DesktopUpdateProgress) => void,
 ): Promise<string> {
-  const found = findAsset(release, target);
+  const found = findAsset(release, target, installed);
   if (!found) throw new Error('この PC 向けの配布物が Release にありません。Release のページを確認してください');
-  assertWritable(installDir);
+  // インストールした版は、インストーラーが配布版のフォルダーに書き込む。
+  if (!installed) assertWritable(installDir);
   rmSync(workDir, { recursive: true, force: true });
   mkdirSync(workDir, { recursive: true });
 
@@ -140,6 +143,7 @@ export async function downloadUpdate(
     rmSync(workDir, { recursive: true, force: true });
     throw new Error('ダウンロードしたファイルの SHA-256 が Release と一致しません。もう一度試してください');
   }
+  if (installed) return archive;
 
   // Windows 10 以降に入っている tar.exe は zip を展開できる。
   const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
@@ -183,6 +187,39 @@ export function scheduleReplace(staged: string, installDir: string, workDir: str
   const log = join(workDir, 'update.log');
   // cmd.exe の /s /c は、全体を囲んだ引用符を外してから実行する。
   const command = `""${script}" ${process.pid} "${staged}" "${installDir}" "${log}""`;
+  spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+  }).unref();
+}
+
+/**
+ * dismock の終了を待って、新しい版のインストーラーを画面なしで実行し、起動し直すスクリプト。
+ * インストーラーの `/D` は最後に置き、引用符で囲まない（NSIS の決まり）。
+ * 引数: 1=待つプロセスの ID、2=インストーラー、3=配布版のフォルダー、4=ログ
+ */
+const INSTALL_SCRIPT = `@echo off
+:wait
+tasklist /FI "PID eq %~1" /FO CSV /NH >"%~4.pid" 2>nul
+find "%~1" "%~4.pid" >nul
+if not errorlevel 1 (
+  ping -n 2 127.0.0.1 >nul
+  goto wait
+)
+del "%~4.pid"
+start "" /wait "%~2" /S /D=%~3
+if errorlevel 1 echo dismock update failed >> "%~4"
+start "" "%~3\${EXECUTABLE}"
+`;
+
+/** インストーラーを実行するスクリプトを、dismock から切り離して起動する。呼んだ後に dismock を終了する。 */
+export function scheduleInstall(installer: string, installDir: string, workDir: string): void {
+  const script = join(workDir, UPDATE_SCRIPT);
+  writeFileSync(script, INSTALL_SCRIPT.replaceAll('\n', '\r\n'));
+  const log = join(workDir, 'update.log');
+  const command = `""${script}" ${process.pid} "${installer}" "${installDir}" "${log}""`;
   spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command], {
     detached: true,
     stdio: 'ignore',

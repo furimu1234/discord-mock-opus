@@ -7,8 +7,17 @@ import { MOCK_STOP_MESSAGE, STATE_FILE_NAME, URL_LINE_PREFIX } from '@dismock/se
 import { DesktopChannel, type DesktopDisplay, type DesktopUpdate, type TerminalChunk } from './bridge.js';
 import { defaultLayout, findSavedDisplay, restoreLayout, MAIN_MIN_SIZE, TERMINAL_MIN_SIZE, type Layout, type SavedLayout } from './layout.js';
 import { releaseTarget } from './release.js';
-import { addToStartMenu, APP_USER_MODEL_ID, refreshStartMenu, removeFromStartMenu, startMenuStatus } from './start-menu.js';
-import { canReplace, cleanUpdate, describeUpdate, downloadUpdate, fetchLatestRelease, scheduleReplace, type GitHubRelease } from './update.js';
+import { addToStartMenu, APP_USER_MODEL_ID, isInstalled, refreshStartMenu, removeFromStartMenu, startMenuStatus } from './start-menu.js';
+import {
+  canReplace,
+  cleanUpdate,
+  describeUpdate,
+  downloadUpdate,
+  fetchLatestRelease,
+  scheduleInstall,
+  scheduleReplace,
+  type GitHubRelease,
+} from './update.js';
 
 /** 起動スクリプトが渡す、状態、添付、ウインドウの位置を保存するディレクトリ。 */
 const DATA_DIR_OPTION = '--data-dir';
@@ -26,9 +35,13 @@ const STOP_TIMEOUT_MS = 5000;
 const argv = process.argv.slice(app.isPackaged ? 1 : 2);
 const userArgs = argv.includes('--') ? argv.slice(argv.indexOf('--') + 1) : argv;
 const dataDirIndex = userArgs.indexOf(DATA_DIR_OPTION);
+/** インストーラーでインストールした Windows の版。アップデートはインストーラーで行う。 */
+const installed = isInstalled();
+// Mac の app とインストールした Windows の版は、状態をユーザーのアプリのデータのフォルダーに置く。
+// アンインストールやアップデートで消えず、exe のフォルダーに書き込めなくても動くようにする。zip を展開した版は exe の隣に置く。
 const dataDir =
   (dataDirIndex >= 0 ? userArgs[dataDirIndex + 1] : undefined) ??
-  (process.platform === 'darwin' ? join(app.getPath('appData'), app.getName()) : dirname(process.execPath));
+  (process.platform === 'darwin' || installed ? join(app.getPath('appData'), app.getName()) : dirname(process.execPath));
 const serverArgs = dataDirIndex >= 0 ? userArgs.filter((_, index) => index !== dataDirIndex && index !== dataDirIndex + 1) : userArgs;
 const layoutFile = join(dataDir, 'data', LAYOUT_FILE_NAME);
 /** アップデートのダウンロードと展開に使うフォルダー。 */
@@ -259,7 +272,7 @@ function handleIpc(): void {
   ipcMain.handle(DesktopChannel.checkUpdate, async (event): Promise<DesktopUpdate> => {
     if (!fromMain(event)) throw new Error('この画面からは確認できません');
     latestRelease = await fetchLatestRelease();
-    return describeUpdate(app.getVersion(), latestRelease, target, canReplace(app.isPackaged));
+    return describeUpdate(app.getVersion(), latestRelease, target, canReplace(app.isPackaged), installed);
   });
   ipcMain.handle(DesktopChannel.installUpdate, async (event) => {
     if (!fromMain(event)) return;
@@ -267,11 +280,12 @@ function handleIpc(): void {
     if (updating) throw new Error('アップデートの途中です');
     updating = true;
     try {
-      const staged = await downloadUpdate(latestRelease, target, installDir, updateDir, (progress) => {
+      const staged = await downloadUpdate(latestRelease, target, installDir, updateDir, installed, (progress) => {
         if (main && !main.isDestroyed()) main.webContents.send(DesktopChannel.updateProgress, progress);
       });
-      writeTerminal(`\n${latestRelease.tag_name} に差し替えて起動し直します\n`);
-      scheduleReplace(staged, installDir, updateDir);
+      writeTerminal(`\n${latestRelease.tag_name} ${installed ? 'をインストールして' : 'に差し替えて'}起動し直します\n`);
+      if (installed) scheduleInstall(staged, installDir, updateDir);
+      else scheduleReplace(staged, installDir, updateDir);
       app.quit();
     } catch (error) {
       updating = false;
