@@ -16,6 +16,9 @@ export const DesktopChannel = {
   installUpdate: 'desktop:install-update',
   updateProgress: 'desktop:update-progress',
   openCoverage: 'desktop:open-coverage',
+  startMenu: 'desktop:start-menu',
+  addToStartMenu: 'desktop:add-to-start-menu',
+  removeFromStartMenu: 'desktop:remove-from-start-menu',
   terminalData: 'terminal:data',
   terminalHistory: 'terminal:history',
 } as const;
@@ -45,6 +48,14 @@ export interface DesktopUpdate {
   installable: boolean;
 }
 
+/** Windows のスタートメニューのショートカット。追加すると、スタートの検索で dismock を見つけられる。 */
+export interface DesktopStartMenu {
+  /** Windows の配布版で、スタートメニューに追加できる。 */
+  supported: boolean;
+  /** 追加済み。 */
+  added: boolean;
+}
+
 /** アップデートのダウンロードの進み具合（バイト）。 */
 export interface DesktopUpdateProgress {
   received: number;
@@ -68,6 +79,12 @@ export interface DesktopBridge {
   onUpdateProgress(listener: (progress: DesktopUpdateProgress) => void): () => void;
   /** 画面から保存したカバレッジの HTML（`dir` の `index.html`）を既定のブラウザで開く。`dir` はカバレッジの保存先の中だけ。 */
   openCoverage(dir: string): Promise<void>;
+  /** スタートメニューのショートカットの状態。 */
+  startMenu(): Promise<DesktopStartMenu>;
+  /** 今のユーザーのスタートメニューに、この exe のショートカットを置く。 */
+  addToStartMenu(): Promise<DesktopStartMenu>;
+  /** スタートメニューのショートカットを消す。 */
+  removeFromStartMenu(): Promise<DesktopStartMenu>;
 }
 
 /**

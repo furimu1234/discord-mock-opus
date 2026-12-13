@@ -19,6 +19,9 @@ const bridge: DesktopBridge = {
     return () => ipcRenderer.removeListener(DesktopChannel.updateProgress, handler);
   },
   openCoverage: (dir) => ipcRenderer.invoke(DesktopChannel.openCoverage, dir),
+  startMenu: () => ipcRenderer.invoke(DesktopChannel.startMenu),
+  addToStartMenu: () => ipcRenderer.invoke(DesktopChannel.addToStartMenu),
+  removeFromStartMenu: () => ipcRenderer.invoke(DesktopChannel.removeFromStartMenu),
 };
 
 contextBridge.exposeInMainWorld(DESKTOP_BRIDGE_KEY, bridge);
