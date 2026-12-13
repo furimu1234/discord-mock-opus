@@ -38,13 +38,17 @@ export function findProjectDir(cwd: string): string {
 }
 
 export interface RunnerConfig {
-  mode?: 'run' | 'list' | 'bot';
+  mode?: 'run' | 'list' | 'bot' | 'serve';
   files: string[];
   setup?: string;
   filter?: string;
   ids?: string[];
   project?: string;
   coverage?: boolean;
+  host?: string;
+  port?: number;
+  /** Bot やテストのファイルが変わると、Node の `--watch` でプロセスを起動し直す。 */
+  watch?: boolean;
 }
 
 /** Bot のコードを差し替えるフックを読み込んだ Node でランナーを起動する。 */
@@ -53,6 +57,7 @@ export function spawnRunner(cwd: string, config: RunnerConfig, stdout: 'inherit'
     process.execPath,
     [
       '--disable-warning=ExperimentalWarning',
+      ...(config.watch ? ['--watch', '--watch-preserve-output'] : []),
       '--import',
       import.meta.resolve('tsx'),
       '--import',

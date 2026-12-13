@@ -4,7 +4,8 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { STARTUP_ERROR_PREFIX } from './constants.js';
-import type { Json, Store } from './store.js';
+import { normalizeServeUrl, RemoteBot } from './remote.js';
+import type { BotProject, Json, Store } from './store.js';
 import type { TestRegistry } from './tests.js';
 import { findWslAgent, isWindows, parseWslPath, spawnWslAgent, wslRoots } from './wsl.js';
 
@@ -56,6 +57,8 @@ export class ProjectLauncher {
   private error: string | null = null;
   private readonly enabled: boolean;
   private readonly kill = () => this.agent?.kill();
+  /** URL で登録した、`dismock serve` で動いている Bot への接続。 */
+  private readonly remote: RemoteBot;
 
   constructor(
     private readonly store: Store,
@@ -64,6 +67,7 @@ export class ProjectLauncher {
     private readonly url: () => string,
   ) {
     this.enabled = LOOPBACK_HOSTS.includes(host);
+    this.remote = new RemoteBot(store, tests);
     // どのような理由で終了しても、エージェントと Bot を残さない。
     process.on('exit', this.kill);
   }
@@ -79,7 +83,7 @@ export class ProjectLauncher {
   }
 
   snapshot(): Json {
-    return { enabled: this.enabled, running: this.agent !== null, error: this.error };
+    return { enabled: this.enabled, running: this.agent !== null, error: this.error, remote: this.remote.snapshot() };
   }
 
   /** フォルダーの選択画面のために、子のフォルダーの名前だけを返す。ファイルの名前と内容は返さない。 */
@@ -110,23 +114,32 @@ export class ProjectLauncher {
     };
   }
 
-  add(label: string, path: string): Json {
-    this.assertEnabled();
+  /**
+   * フォルダーか URL のプロジェクトを登録する。URL は `dismock serve` の testClient の API で、
+   * Mock は Bot のプロセスを起動しないので、127.0.0.1 以外で起動した Mock でも登録できる。
+   */
+  add(label: string, path: string | undefined, url?: string): Json {
     const name = String(label ?? '').trim();
-    const dir = String(path ?? '').trim();
     if (!name) throw new Error('ラベルを入力してください');
+    const { projects } = this.store.state;
+    if (projects.some((project) => project.label === name)) throw new Error(`ラベルが重複しています: ${name}`);
+    if (url) {
+      const normalized = normalizeServeUrl(String(url).trim());
+      if (projects.some((project) => project.url === normalized)) throw new Error(`追加済みの URL です: ${normalized}`);
+      return this.store.addProject(name, { url: normalized });
+    }
+    this.assertEnabled();
+    const dir = String(path ?? '').trim();
     if (!isAbsolute(dir)) throw new Error('フォルダーは絶対パスで入力してください');
     const resolved = resolve(dir);
     if (!isDirectory(resolved)) throw new Error(`フォルダーが見つかりません: ${resolved}`);
     if (!findAgent(resolved)) throw new Error(`@dismock/test がインストールされていません: ${resolved}`);
-    const { projects } = this.store.state;
-    if (projects.some((project) => project.label === name)) throw new Error(`ラベルが重複しています: ${name}`);
     if (projects.some((project) => project.dir === resolved)) throw new Error(`追加済みのフォルダーです: ${resolved}`);
-    return this.store.addProject(name, resolved);
+    return this.store.addProject(name, { dir: resolved });
   }
 
   remove(id: string): void {
-    if (this.agent) throw conflict('Bot を停止してから削除してください');
+    if (this.agent || this.remote.project?.id === id) throw conflict('Bot を停止してから削除してください');
     this.store.removeProject(id);
   }
 
@@ -135,29 +148,34 @@ export class ProjectLauncher {
    * 起動中の testClient が扱うプロジェクトなら Bot だけを切り替える。それ以外は止めてから起動し直す。
    */
   async start(id?: string): Promise<void> {
-    this.assertEnabled();
-    if (this.tests.agentConnected && !this.agent) throw conflict('別の testClient が接続しています');
+    // 画面から起動していない testClient（`pnpm test`）が接続している。
+    if (this.tests.agentConnected && !this.agent && !this.remote.project) throw conflict('別の testClient が接続しています');
     if (this.agent && !this.tests.agentConnected) throw conflict('testClient の起動中です');
     if (this.tests.runningProject) throw conflict('テストの実行中です');
     const { projects } = this.store.state;
-    const targets = id ? projects.filter((project) => project.id === id) : projects;
+    const folders = projects.filter((project) => project.dir);
+    // 全起動はフォルダーのプロジェクトを起動する。フォルダーがなければ先頭の URL のプロジェクトに接続する。
+    const targets = id ? projects.filter((project) => project.id === id) : folders.length > 0 ? folders : projects.slice(0, 1);
     const [first] = targets;
     if (!first) throw new Error('起動する Bot プロジェクトがありません');
-    const missing = targets.find((project) => !isDirectory(project.dir));
+    if (first.url) return this.connect(first);
+    this.assertEnabled();
+    const missing = targets.find((project) => !isDirectory(project.dir!));
     if (missing) throw new Error(`フォルダーが見つかりません: ${missing.dir}`);
-    const agent = findAgent(first.dir);
+    const agent = findAgent(first.dir!);
     if (!agent) throw new Error(`@dismock/test がインストールされていません: ${first.dir}`);
     if (id && this.tests.activeBot === first.label) throw conflict('すでに接続しています');
     if (id && this.started.includes(first.label)) return this.tests.selectBot(first.label);
     // エージェントは 1 つのプロセスなので、WSL のフォルダーは同じディストリビューションのものだけを一緒に起動できる。
-    const wsl = parseWslPath(first.dir);
+    const wsl = parseWslPath(first.dir!);
     const dirs = targets.map((project) => {
-      const target = parseWslPath(project.dir);
+      const target = parseWslPath(project.dir!);
       if (target?.distro !== wsl?.distro) {
         throw new Error(`WSL のフォルダーは、同じディストリビューションのフォルダーとだけ一緒に起動できます: ${project.dir}`);
       }
-      return target ? target.path : project.dir;
+      return target ? target.path : project.dir!;
     });
+    this.remote.disconnect();
     await this.halt();
 
     const args = ['agent', ...targets.flatMap((project) => ['--label', project.label]), ...dirs];
@@ -189,6 +207,13 @@ export class ProjectLauncher {
     this.notify();
   }
 
+  /** 画面から起動した testClient を止めて、`dismock serve` の Bot に接続する。 */
+  private async connect(project: BotProject): Promise<void> {
+    if (this.remote.project?.id === project.id && this.tests.activeBot === project.label) throw conflict('すでに接続しています');
+    await this.halt();
+    await this.remote.connect(project);
+  }
+
   private async halt(): Promise<void> {
     const child = this.agent;
     if (!child) return;
@@ -200,8 +225,15 @@ export class ProjectLauncher {
 
   /** `id` を指定すると、そのプロジェクトの Bot だけを止める。省略すると testClient ごと止める。 */
   async stop(id?: string): Promise<void> {
-    if (!this.agent) throw conflict('画面から起動した testClient はありません');
     if (this.tests.runningProject) throw conflict('テストの実行中です');
+    // URL のプロジェクトは切断するだけで、Bot のプロセスは止めない。
+    const remote = this.remote.project;
+    if (remote && (!id || remote.id === id)) {
+      this.remote.disconnect();
+      if (!id) await this.halt();
+      return;
+    }
+    if (!this.agent) throw conflict('画面から起動した testClient はありません');
     if (!id) return this.halt();
     const project = this.store.state.projects.find((candidate) => candidate.id === id);
     if (!project || this.tests.activeBot !== project.label) throw conflict('接続していません');
@@ -209,6 +241,7 @@ export class ProjectLauncher {
   }
 
   close(): void {
+    this.remote.close();
     this.stopping = true;
     this.agent?.kill();
     process.off('exit', this.kill);

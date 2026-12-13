@@ -49,6 +49,14 @@ export interface TestSeed extends SeedInput {
   db?: DbSeed;
 }
 
+/** `dismock serve` の testClient の API の待ち受け。`dismock serve` の引数を指定すると、引数を優先する。 */
+export interface ServeOptions {
+  /** バインド先。既定は `127.0.0.1`。変更するのは、信頼できるネットワークだけにする。 */
+  host?: string;
+  /** ポート。既定は `6471`。 */
+  port?: number;
+}
+
 /** {@link testClient} のオプション。 */
 export interface TestClientOptions {
   /** Mock の URL。省略すると環境変数 `DISMOCK_URL`、`data/discord-mock-state.json` の順に探す。 */
@@ -66,6 +74,15 @@ export interface TestClientOptions {
   setupDb?: () => Promise<void> | void;
   /** すべてのテストの前に投入する初期データ。 */
   seed?: TestSeed;
+  /**
+   * `dismock serve` で起動したときの testClient の API の待ち受け。`dismock test` と画面からの起動では使わない。
+   *
+   * @example
+   * ```ts
+   * export const testClient = disMock.testClient(client, { serve: { port: 7000 } });
+   * ```
+   */
+  serve?: ServeOptions;
 }
 
 /** @internal */
@@ -188,6 +205,15 @@ export class TestClient {
     });
     runtime.testClient = proxy;
     return proxy;
+  }
+
+  /**
+   * `serve` オプション。
+   *
+   * @internal
+   */
+  get serveOptions(): ServeOptions {
+    return this.options.serve ?? {};
   }
 
   /** 本物の Client。`bot.users` などの名前が重なるものはこちらから使う。 */

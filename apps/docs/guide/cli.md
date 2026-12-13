@@ -48,6 +48,7 @@ DISMOCK_TOKEN=my-mock-token-0001 pnpm web
 
 ```text
 dismock test [ファイル名の一部...] [-t テスト名] [--setup testClient.ts] [--coverage]
+dismock serve [--host 127.0.0.1] [--port 6471] [--setup testClient.ts] [--watch]
 dismock agent <プロジェクトのディレクトリ...>
 ```
 
@@ -63,6 +64,32 @@ dismock agent <プロジェクトのディレクトリ...>
 | `--coverage` | 実行の後に、カバレッジの表をターミナルに出力し、HTML を `coverage/` に書き出す |
 
 テストが失敗すると 0 以外の終了コードを返します。起動エラーは別の終了コードで区別します。
+
+### dismock serve
+
+Bot を起動し、testClient の API（HTTP）を待ち受けます。管理画面の「Bot プロジェクト」で種類を「URL」にしてこの URL を追加し、「接続」を押すと、画面からテストを実行できます。Mock は Bot のプロセスを起動しないので、開発中の Bot を自分のターミナルで動かしたまま、画面からテストできます。
+
+| オプション | 既定値 | 内容 |
+|---|---|---|
+| `--host` | `127.0.0.1` | API のバインド先 |
+| `--port` | `6471` | API のポート |
+| `--setup` | 自動で探す | `testClient.ts` のパス |
+| `--watch` | なし | Bot やテストのファイルが変わると、Bot を起動し直す（Node の `--watch`）。DB は空になる |
+
+```sh
+DISMOCK_URL=http://127.0.0.1:6470 DISMOCK_TOKEN=<Mock のトークン> npx dismock serve --watch
+```
+
+`--host` と `--port` は、testClient の `serve` オプションでも指定できます。両方を指定すると引数を優先します。`--watch` は Bot を読み込む前に決まるので、引数でだけ指定できます。
+
+```ts
+export const testClient = disMock.testClient(client, { serve: { port: 7000 } });
+```
+
+- Mock の URL とトークンは `dismock test` と同じ順に探します（[接続先](./test-client.md#接続先)）。
+- API は Mock のトークンで認証し、ブラウザからの呼び出しは拒否します。`--host` を変更するのは、信頼できるネットワークだけにしてください。
+- テストファイルは実行と一覧の取得のたびに探し直すので、後から追加したファイルも一覧に出ます。一覧の更新は、テスト画面の再読み込みでも行えます。
+- Mock は 2 秒ごとに Bot の応答を確認し、`--watch` で起動し直したときや、止めた Bot を再び起動したときに、一覧を取得し直します。
 
 ### dismock agent
 

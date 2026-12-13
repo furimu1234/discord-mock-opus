@@ -15,6 +15,21 @@ export const MOCK_STOP_MESSAGE = 'dismock:stop';
 export const LEGAL_NOTICE = 'dismock は Discord Inc. とは関係のない非公式のツールです。Discord は Discord Inc. の商標です。';
 export const DEFAULT_PORT = 6470;
 
+/** `dismock serve` の testClient の API の既定のポート。 */
+export const DEFAULT_SERVE_PORT = 6471;
+
+/** `dismock serve` の testClient の API。Mock が呼び出し、Bot のプロセスがテストを実行する。 */
+export const SERVE_PATHS = {
+  /** 接続の確認。 */
+  health: '/dismock/health',
+  /** テストケースの一覧。 */
+  tests: '/dismock/tests',
+  /** テストの実行。終わるまで応答しない。 */
+  run: '/dismock/run',
+  /** 最後に実行したテストのカバレッジの HTML。 */
+  coverage: '/dismock/coverage',
+} as const;
+
 /** エージェントが起動エラーを出力するときの接頭辞。画面に表示するために Mock が読み取る。 */
 export const STARTUP_ERROR_PREFIX = '起動エラー: ';
 

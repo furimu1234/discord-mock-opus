@@ -6,12 +6,15 @@ import { createSuite, setCurrentSuite, type HookFn, type Suite, type TestCase, t
 import { clock } from './clock.js';
 import { mergeCoverage, renderCoverage, startCoverage, summarize, takeCoverage, writeCoverage } from './coverage.js';
 import type { CoverageMap } from 'istanbul-lib-coverage';
+import { DEFAULT_HOST, DEFAULT_SERVE_PORT } from '#server-constants';
+import { listen, type BotSession } from './serve.js';
+import { findTests } from './spawn.js';
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const LIVE_DB_INTERVAL_MS = 1000;
 
 interface RunConfig {
-  mode?: 'run' | 'list' | 'bot';
+  mode?: 'run' | 'list' | 'bot' | 'serve';
   files: string[];
   setup?: string;
   filter?: string;
@@ -23,6 +26,10 @@ interface RunConfig {
   channelId?: string;
   /** 実行の後に、カバレッジを HTML とターミナルに出力する。 */
   coverage?: boolean;
+  /** `dismock serve` の API のバインド先。 */
+  host?: string;
+  /** `dismock serve` の API のポート。 */
+  port?: number;
 }
 
 /** エージェントから Bot のプロセスへの指示。 */
@@ -53,7 +60,7 @@ function abortStartup(error: unknown): never {
 /** Bot 内の未処理のエラーでランナーを止めず、実行中のテストの失敗として記録する。 */
 function reportBotError(error: unknown): void {
   if (failCurrentTest) failCurrentTest(error);
-  else if (config.mode === 'bot') console.error(error);
+  else if (config.mode === 'bot' || config.mode === 'serve') console.error(error);
   else {
     totals.failed += 1;
     totals.failures.push({ title: 'テストの実行外で発生したエラー', error });
@@ -117,14 +124,16 @@ async function reportFinished(id: string, result: TestReport): Promise<unknown> 
   return post('/tests/report', { project: config.project, id, result, db: await snapshotEngines() });
 }
 
-/** 接続中の Bot の DB に変化があれば、DB Studio へ送る。 */
-function publishLiveDb(): void {
+/** 接続中の Bot の DB に変化があれば、DB Studio へ送る。返す関数を呼ぶと、変化がなくても次の確認で送る。 */
+function publishLiveDb(): () => void {
   let last: string | undefined;
   const publish = async () => {
-    const snapshot = JSON.stringify(await snapshotEngines());
+    // `dismock serve` は Mock が接続するまでプロジェクトの名前が分からない。
+    if (!config.project) return;
+    const snapshot = JSON.stringify([config.project, await snapshotEngines()]);
     if (snapshot === last) return;
     last = snapshot;
-    await post('/db/live', { project: config.project, db: JSON.parse(snapshot) });
+    await post('/db/live', { project: config.project, db: (JSON.parse(snapshot) as unknown[])[1] });
   };
   // Bot のトランザクションの間は DB の読み取りが待つので、前の送信が終わるまで次を始めない。
   let busy = false;
@@ -139,6 +148,9 @@ function publishLiveDb(): void {
   };
   run();
   setInterval(run, LIVE_DB_INTERVAL_MS);
+  return () => {
+    last = undefined;
+  };
 }
 
 async function runTest(test: TestCase, suite: Suite, title: string, id: string, context: TestContext): Promise<void> {
@@ -272,33 +284,78 @@ async function runTests(): Promise<void> {
 }
 
 /**
- * Bot を起動したまま、エージェントの指示でテストを実行する。DB はプロセスが動いている間は残る。
+ * Bot を起動したまま、指示されたテストを実行する。DB はプロセスが動いている間は残る。
  * カバレッジは、Bot の起動と、最後に実行したテストの間に実行したコードを合わせたもの。
  * テストの合間に画面から操作した分は含めない。
  */
-async function serveBot(testClient: TestClient | undefined): Promise<number> {
+async function startSession(testClient: TestClient | undefined): Promise<BotSession> {
   if (!testClient) throw new StartupError('testClient.ts が見つかりません');
   await testClient.serve();
   const startup = await takeCoverage();
   let last: CoverageMap | undefined;
-  publishLiveDb();
+  const resendLiveDb = publishLiveDb();
+  // `dismock serve` は起動した後に追加されたテストファイルも読み込む。
+  const refreshFiles = () => {
+    if (config.mode === 'serve') config.files = findTests(process.cwd());
+  };
+  return {
+    async list(project) {
+      // Mock が接続し直したときは DB Studio の内容が消えているので、変化がなくても送り直す。
+      config.project = project;
+      resendLiveDb();
+      refreshFiles();
+      const files = await loadTests();
+      return files.flatMap(({ file, root }) => collect(file, root));
+    },
+    async run(project, ids, channelId) {
+      config.project = project;
+      config.ids = ids;
+      config.channelId = channelId;
+      refreshFiles();
+      try {
+        await takeCoverage();
+        await runTests();
+        last = mergeCoverage(startup, await takeCoverage());
+      } catch (error) {
+        console.error(error);
+      }
+      return last && summarize(last);
+    },
+    async saveCoverage() {
+      return last ? renderCoverage(last) : null;
+    },
+  };
+}
+
+/** エージェントが起動した Bot のプロセス。指示は IPC で受け取る。 */
+async function serveBot(testClient: TestClient | undefined): Promise<number> {
+  const session = await startSession(testClient);
   process.on('message', (message: AgentMessage) => {
     if (message.type === 'save-coverage') {
-      process.send?.({ type: 'coverage-saved', files: last ? renderCoverage(last) : null });
+      void session.saveCoverage(config.project ?? '').then((files) => process.send?.({ type: 'coverage-saved', files }));
       return;
     }
-    config.ids = message.ids;
     config.files = message.files;
-    config.channelId = message.channelId;
-    void takeCoverage()
-      .then(() => runTests())
-      .then(async () => {
-        last = mergeCoverage(startup, await takeCoverage());
-      })
-      .catch((error: unknown) => console.error(error))
-      .finally(() => process.send?.({ type: 'done', coverage: last && summarize(last) }));
+    void session
+      .run(config.project ?? '', message.ids, message.channelId)
+      .then((coverage) => process.send?.({ type: 'done', coverage }));
   });
   console.log(MARK_READY);
+  return new Promise<number>(() => {});
+}
+
+/** `dismock serve` の Bot のプロセス。Mock からの指示を HTTP で受け取る。 */
+async function serveHttp(testClient: TestClient | undefined): Promise<number> {
+  const session = await startSession(testClient);
+  // `dismock serve` の引数、testClient の `serve` オプション、既定値の順に使う。
+  const options = testClient?.serveOptions ?? {};
+  const host = config.host ?? options.host ?? DEFAULT_HOST;
+  const port = config.port ?? options.port ?? DEFAULT_SERVE_PORT;
+  if (!Number.isInteger(port) || port < 0) throw new StartupError(`ポートが正しくありません: ${port}`);
+  if (host !== DEFAULT_HOST) console.warn(`注意: testClient の API を ${host} で待ち受けます。信頼できるネットワークだけで使ってください`);
+  const url = await listen(session, host, port);
+  console.log(`testClient の API: ${url}`);
+  console.log('管理画面の Bot プロジェクトに、この URL を追加して接続してください');
   return new Promise<number>(() => {});
 }
 
@@ -306,12 +363,13 @@ async function main(): Promise<number> {
   process.on('uncaughtException', reportBotError);
   process.on('unhandledRejection', reportBotError);
   // Bot のコードを読み込む前に記録を始める。一覧の取得では使わない。
-  if (config.mode === 'bot' || config.coverage) await startCoverage();
+  if (config.mode === 'bot' || config.mode === 'serve' || config.coverage) await startCoverage();
   if (config.setup) await import(pathToFileURL(resolve(config.setup)).href);
   const testClient = runtime.testClient as TestClient | undefined;
   await testClient?.connect();
 
   if (config.mode === 'bot') return serveBot(testClient);
+  if (config.mode === 'serve') return serveHttp(testClient);
 
   if (config.mode === 'list') {
     const files = await loadTests();
