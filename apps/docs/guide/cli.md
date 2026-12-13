@@ -111,7 +111,7 @@ export const testClient = disMock.testClient(client, { serve: { port: 7000 } });
 | ターゲット | 作るもの | 起動 |
 |---|---|---|
 | `linux-x64`, `linux-arm64` | `dismock-<版>-<ターゲット>.tar.gz` | 展開した `dismock/dismock` を実行する |
-| `windows-x64`, `windows-arm64` | `dismock-<版>-<ターゲット>.zip` | `dismock.exe` をダブルクリックする |
+| `windows-x64`, `windows-arm64` | `dismock-<版>-<ターゲット>-setup.exe`（インストーラー）と `dismock-<版>-<ターゲット>.zip` | インストーラーを実行し、スタートメニューの `dismock` から起動する。zip は展開した `dismock.exe` をダブルクリックする |
 | `mac-x64`, `mac-arm64` | `dismock-<版>-<ターゲット>.zip` | `dismock.app` を開く |
 
 ```sh
@@ -129,7 +129,7 @@ pnpm dist linux-x64 windows-x64 # 指定したものだけ
 - どちらかのウインドウを閉じると終了します。Mock は Bot に `RECONNECT` を送ってから止まります。
 - 管理画面の「ウインドウ」で、ウインドウを表示するディスプレイを選べます。終了したときのディスプレイと位置を保存し、次の起動で使います。「位置をリセット」で、メインのディスプレイの既定の位置に戻します。この項目はブラウザで開いた画面には表示しません。
 - 管理画面の「アップデート」で、新しい版を確認できます。GitHub に問い合わせるのは「アップデートを確認」を押したときだけです。
-  - Windows では「アップデートして再起動」を押すと、配布物をダウンロードして GitHub が示す SHA-256 と照合し、dismock を終了して exe のフォルダーを新しい版で上書きし、起動し直します。`data` と `media` のフォルダーは残ります。exe のフォルダーに書き込めないとき（Program Files など）は使えません。
+  - Windows では「アップデートして再起動」を押すと、配布物をダウンロードして GitHub が示す SHA-256 と照合し、dismock を終了して新しい版に入れ替え、起動し直します。インストールした版は新しい版のインストーラーを画面なしで実行し、zip の版は exe のフォルダーを上書きします。どちらも状態と添付は残ります。zip の版は、exe のフォルダーに書き込めないとき（Program Files など）は使えません。
   - Mac と Linux では「Release のページを開く」から入手してください。
 
 ### OS ごとの違い
@@ -139,15 +139,17 @@ pnpm dist linux-x64 windows-x64 # 指定したものだけ
   - ウインドウの位置を指定できるよう、Wayland でも X11（XWayland）で開きます。
   - ユーザー名前空間が使えない環境（Ubuntu 24.04 など）では、Chromium のサンドボックスを使わずに起動します。
   - 画面のない環境では `./dismock --no-window` で起動し、表示された URL をブラウザで開きます。同梱の Node を使い、動かないときは PATH の Node か `nix-shell -p nodejs_<版>` を使います。
-- **Windows:** 状態、添付、画面から保存したカバレッジは exe と同じフォルダーの `data\`、`media\`、`coverage\` に保存します。署名がないので、初回は SmartScreen の確認が出ます。
-  - 管理画面の「スタートメニュー」で「スタートメニューに追加」を押すと、スタートの検索で「dismock」と入力して起動できます。ショートカットは今のユーザーのスタートメニューに置き、管理者の権限は要りません。フォルダーを移したときは、次の起動でショートカットを今の exe に向け直します。
+- **Windows:** インストーラー（`setup.exe`）と zip があります。どちらも署名がないので、初回は SmartScreen の確認が出ます（「詳細情報」→「実行」）。
+  - **インストーラー:** 管理者の権限は要りません。`%LOCALAPPDATA%\Programs\dismock` にインストールし、スタートメニューに登録します。スタートの検索で「dismock」と入力して起動できます。状態、添付、画面から保存したカバレッジは `%APPDATA%\dismock\` の `data\`、`media\`、`coverage\` に保存します。アンインストールは「設定」→「アプリ」→「インストールされているアプリ」から行い、データを消すかはそのときに選べます。
+  - **zip から移るとき:** 前のフォルダーの `data\` を `%APPDATA%\dismock\data\` にコピーすると、画面で作ったサーバーやユーザー、トークンを引き継げます。
+  - **zip:** インストールせずに使えます。状態、添付、画面から保存したカバレッジは exe と同じフォルダーの `data\`、`media\`、`coverage\` に保存します。管理画面の「スタートメニュー」で「スタートメニューに追加」を押すと、スタートの検索で「dismock」と入力して起動できます。ショートカットは今のユーザーのスタートメニューに置き、管理者の権限は要りません。フォルダーを移したときは、次の起動でショートカットを今の exe に向け直します。
 - **Mac:** 状態、添付、画面から保存したカバレッジは `~/Library/Application Support/dismock/` に保存します。アドホック署名だけで公証を受けていないので、初回は「システム設定」→「プライバシーとセキュリティ」で許可するか、`xattr -dr com.apple.quarantine dismock.app` を実行します。
 
 ### ビルド
 
 - Electron は `apps/desktop` の `electron` と同じ版を使い、`@electron/packager` がダウンロードします。
 - Linux の `--no-window` で使う Node は、ビルドに使った Node と同じ版です。nodejs.org からダウンロードして `SHASUMS256.txt` のハッシュと照合し、`.local/node-dist/` に保存します。
-- Mac の署名には `rcodesign` を使うので、`nix-shell` の中で実行してください。
+- Mac の署名には `rcodesign`、Windows のインストーラーには NSIS の `makensis` を使うので、`nix-shell` の中で実行してください。
 
 ### Bot の実行
 
