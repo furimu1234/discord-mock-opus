@@ -137,17 +137,16 @@ export function MemberMenu({ user, guild, state, tests, activeUser, channelId, v
       .then(onResult, (error: Error) => onError(error.message));
   };
   const projects = state.projects as Json[];
-  const startable = canStartProjects(tests);
   // Bot は管理画面に登録したプロジェクトから選んで起動する。管理画面の行の「起動」と同じ。
   const botEntries: MenuEntry[] = isBot
     ? [{
         label: 'Bot を起動',
-        disabled: !startable || projects.length === 0,
+        disabled: !projects.some((project) => canStartProjects(tests, project)),
         submenu: projects.map((project) => {
           const active = isActiveProject(tests, project);
           return {
             label: active ? `${project.label}（接続中）` : (project.label as string),
-            disabled: active,
+            disabled: active || !canStartProjects(tests, project),
             onSelect: () => void api.post('/projects/start', { id: project.id }).catch((error: Error) => onError(error.message)),
           };
         }),

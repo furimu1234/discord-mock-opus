@@ -112,11 +112,12 @@ export interface GuildRecord {
   stickers?: Json[];
 }
 
-/** 管理画面で登録した Bot のフォルダー。 */
+/** 管理画面で登録した Bot のプロジェクト。フォルダー（`dir`）か、`dismock serve` の testClient の API の URL（`url`）のどちらか。 */
 export interface BotProject {
   id: string;
   label: string;
-  dir: string;
+  dir?: string;
+  url?: string;
 }
 
 export interface MockState {
@@ -539,8 +540,8 @@ export class Store extends EventEmitter {
     this.flush();
   }
 
-  addProject(label: string, dir: string): BotProject {
-    const project = { id: snowflake(), label, dir };
+  addProject(label: string, location: { dir: string } | { url: string }): BotProject {
+    const project = { id: snowflake(), label, ...location };
     this.state.projects.push(project);
     this.changed();
     return project;

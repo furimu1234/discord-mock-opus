@@ -49,4 +49,4 @@ export type {
   RestTraffic,
   SubmittedModal,
 } from './traffic.js';
-export type { BotClient, DbSeed, PrepareOptions, Prepared, TestClientOptions, TestSeed } from './test-client.js';
+export type { BotClient, DbSeed, PrepareOptions, Prepared, ServeOptions, TestClientOptions, TestSeed } from './test-client.js';

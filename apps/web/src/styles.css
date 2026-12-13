@@ -434,6 +434,7 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.85em; backgr
 .add-form { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .add-form input { flex: 1 1 200px; }
 .add-form .project-label { flex: 0 1 160px; }
+.add-form .project-kind { flex: none; }
 .admin-list { list-style: none; margin: 0; padding: 0; }
 .admin-list li { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px solid var(--bg-panel); }
 .admin-list small { color: var(--text-muted); }

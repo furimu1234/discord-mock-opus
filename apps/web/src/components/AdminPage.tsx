@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { api, LEGAL_NOTICE, type Json } from '../api';
-import { canStartProjects, isActiveProject } from '../projects';
+import { canStartProjects, isActiveProject, isLaunched } from '../projects';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DesktopSection } from './DesktopSection';
 import { UpdateSection } from './UpdateSection';
@@ -51,27 +51,38 @@ function ProjectsSection({ state, tests, call, onConfirm }: {
   onConfirm: (confirmation: Confirmation) => void;
 }) {
   const [label, setLabel] = useState('');
-  const [dir, setDir] = useState('');
+  const [kind, setKind] = useState<'dir' | 'url'>('dir');
+  const [location, setLocation] = useState('');
   const [browsing, setBrowsing] = useState(false);
   const closeBrowsing = useCallback(() => setBrowsing(false), []);
   const projects = state.projects as Json[];
   const launcher = (tests?.launcher ?? {}) as Json;
+  const remote = (launcher.remote ?? {}) as Json;
   const connected = Boolean(tests?.agentConnected);
-  const startable = canStartProjects(tests);
-  const status = !connected
-    ? (launcher.running ? '起動中…' : '停止中')
-    : (launcher.running ? '起動済み' : '`pnpm test` の testClient が接続中');
+  const launched = isLaunched(tests);
+  const folders = projects.filter((project) => project.dir);
+  // 全起動はフォルダーのプロジェクトを起動し、フォルダーがなければ先頭の URL のプロジェクトに接続する。
+  const startAllTarget = folders[0] ?? projects[0];
+  const status = remote.label
+    ? (remote.connected ? `${remote.label} に接続済み` : `${remote.label} に接続中…`)
+    : !connected
+      ? (launcher.running ? '起動中…' : '停止中')
+      : (launcher.running ? '起動済み' : '`pnpm test` の testClient が接続中');
+  const isUrl = kind === 'url';
 
   const add = (event: FormEvent) => {
     event.preventDefault();
-    if (!label.trim() || !dir.trim()) return;
+    const value = location.trim();
+    if (!label.trim() || !value) return;
     onConfirm({
       title: 'Bot プロジェクトの追加',
-      message: `起動するとこのフォルダーのコードを PC 上で実行します。信頼できるフォルダーだけを追加してください（${dir.trim()}）`,
+      message: isUrl
+        ? `接続すると、この URL に Mock のトークンを送ります。自分で起動した \`dismock serve\` の URL だけを追加してください（${value}）`
+        : `起動するとこのフォルダーのコードを PC 上で実行します。信頼できるフォルダーだけを追加してください（${value}）`,
       confirmLabel: '追加',
-      action: () => api.post('/projects', { label, dir }).then(() => {
+      action: () => api.post('/projects', isUrl ? { label, url: value } : { label, dir: value }).then(() => {
         setLabel('');
-        setDir('');
+        setLocation('');
       }),
     });
   };
@@ -81,46 +92,62 @@ function ProjectsSection({ state, tests, call, onConfirm }: {
       <div className="admin-section-header">
         <h2>Bot プロジェクト</h2>
         <small>{status}</small>
-        <button className="button primary" disabled={!startable || projects.length === 0}
+        <button className="button primary" disabled={!startAllTarget || !canStartProjects(tests, startAllTarget)}
           onClick={() => void call(api.post('/projects/start'))}>全起動</button>
-        <button className="button secondary" disabled={!launcher.running || Boolean(tests?.runningProject)}
+        <button className="button secondary" disabled={!launched || Boolean(tests?.runningProject)}
           onClick={() => void call(api.post('/projects/stop'))}>全停止</button>
       </div>
-      {launcher.enabled === false && <div className="notice">127.0.0.1 で起動した Mock でのみ使えます。</div>}
+      {launcher.enabled === false && <div className="notice">フォルダーのプロジェクトは 127.0.0.1 で起動した Mock でのみ使えます。</div>}
       {launcher.error && <div className="notice">{launcher.error}</div>}
+      {remote.error && <div className="notice">{remote.error}</div>}
       <form className="add-form" onSubmit={add}>
         <input className="project-label" value={label} placeholder="ラベル" aria-label="ラベル" onChange={(event) => setLabel(event.target.value)} />
-        <input value={dir} placeholder="フォルダーの絶対パス" aria-label="フォルダーの絶対パス" onChange={(event) => setDir(event.target.value)} />
-        <button type="button" className="button secondary" disabled={launcher.enabled === false} onClick={() => setBrowsing(true)}>参照</button>
-        <button className="button primary" disabled={launcher.enabled === false}>追加</button>
+        <select className="select project-kind" value={kind} aria-label="プロジェクトの種類" onChange={(event) => {
+          setKind(event.target.value as 'dir' | 'url');
+          setLocation('');
+        }}>
+          <option value="dir">フォルダー</option>
+          <option value="url">URL</option>
+        </select>
+        <input value={location} placeholder={isUrl ? 'dismock serve の URL（http://127.0.0.1:6471）' : 'フォルダーの絶対パス'}
+          aria-label={isUrl ? 'dismock serve の URL' : 'フォルダーの絶対パス'} onChange={(event) => setLocation(event.target.value)} />
+        {!isUrl && <button type="button" className="button secondary" disabled={launcher.enabled === false} onClick={() => setBrowsing(true)}>参照</button>}
+        <button className="button primary" disabled={!isUrl && launcher.enabled === false}>追加</button>
       </form>
       <ul className="admin-list">
         {projects.map((project) => {
           const active = isActiveProject(tests, project);
+          const remoteRow = Boolean(project.url) && remote.label === project.label;
+          const stoppable = project.url ? remoteRow : Boolean(launcher.running) && active;
           return (
             <li key={project.id}>
-              <button className="project-delete" aria-label={`${project.label} を削除`} title="削除" disabled={Boolean(launcher.running)}
+              <button className="project-delete" aria-label={`${project.label} を削除`} title="削除"
+                disabled={project.url ? remoteRow : Boolean(launcher.running)}
                 onClick={() => onConfirm({
                   title: 'Bot プロジェクトの削除',
-                  message: `「${project.label}」を一覧から削除しますか？フォルダーは削除しません。`,
+                  message: project.url
+                    ? `「${project.label}」を一覧から削除しますか？Bot は停止しません。`
+                    : `「${project.label}」を一覧から削除しますか？フォルダーは削除しません。`,
                   confirmLabel: '削除',
                   path: `/projects/${project.id}`,
                 })}>×</button>
               <span>{project.label}</span>
               {active && <small>接続中</small>}
-              <code className="project-dir">{project.dir}</code>
-              <button className="card-button" aria-label={`${project.label} を起動`} disabled={!startable || active}
-                onClick={() => void call(api.post('/projects/start', { id: project.id }))}>起動</button>
-              <button className="card-button secondary" aria-label={`${project.label} を停止`}
-                disabled={!launcher.running || !active || Boolean(tests?.runningProject)}
-                onClick={() => void call(api.post('/projects/stop', { id: project.id }))}>停止</button>
+              {remoteRow && !remote.connected && <small>応答を待っています</small>}
+              <code className="project-dir">{project.dir ?? project.url}</code>
+              <button className="card-button" aria-label={`${project.label} を${project.url ? '接続' : '起動'}`}
+                disabled={!canStartProjects(tests, project) || active}
+                onClick={() => void call(api.post('/projects/start', { id: project.id }))}>{project.url ? '接続' : '起動'}</button>
+              <button className="card-button secondary" aria-label={`${project.label} を${project.url ? '切断' : '停止'}`}
+                disabled={!stoppable || Boolean(tests?.runningProject)}
+                onClick={() => void call(api.post('/projects/stop', { id: project.id }))}>{project.url ? '切断' : '停止'}</button>
             </li>
           );
         })}
       </ul>
       {browsing && (
-        <FolderDialog initialPath={dir.trim()} onClose={closeBrowsing} onSelect={(path) => {
-          setDir(path);
+        <FolderDialog initialPath={location.trim()} onClose={closeBrowsing} onSelect={(path) => {
+          setLocation(path);
           setBrowsing(false);
         }} />
       )}

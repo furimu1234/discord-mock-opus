@@ -544,7 +544,7 @@ export class Rest {
       return { ok: true };
     });
     mock('GET', '/folders', ({ query }) => projects.folders(query.get('path')));
-    mock('POST', '/projects', ({ body }) => projects.add(body.label, body.dir));
+    mock('POST', '/projects', ({ body }) => projects.add(body.label, body.dir, body.url));
     mock('DELETE', '/projects/:id', ({ params }) => {
       projects.remove(params.id!);
       return { ok: true };
