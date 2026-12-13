@@ -1,6 +1,6 @@
 {
   "name": "@dismock/test",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "dismock の Mock の上で Discord の Bot をテストするテストランナーとテスト DSL",
   "keywords": [
     "discord",
