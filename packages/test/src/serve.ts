@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { readFileSync } from 'node:fs';
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
+import { type NetworkInterfaceInfo, networkInterfaces } from 'node:os';
 import type { Duplex } from 'node:stream';
 import { StartupError } from '@dismock/client';
 import {
@@ -56,6 +57,55 @@ function sameProof(given: unknown, expected: string): boolean {
 
 const isText = (contentType: string | undefined) => /json|^text\//.test(contentType ?? '');
 
+/** Mock の管理画面に登録できる `dismock serve` の URL。`label` は表示の見出し（ネットワークインターフェースの名前など）。 */
+export interface ServeUrl {
+  label: string;
+  url: string;
+}
+
+/** すべてのアドレスで待ち受けるホスト。表示にはこのマシンの外部向けの IP を使う。 */
+const WILDCARD_HOSTS: Record<string, readonly string[]> = {
+  '0.0.0.0': ['IPv4'],
+  '::': ['IPv4', 'IPv6'],
+};
+
+/** すべてのアドレスで待ち受け、外部向けの IP が 1 つもないときに表示するホスト。 */
+const FALLBACK_HOST = '127.0.0.1';
+
+/** 見出し。明示したホストと、外部向けの IP がないときに使う。 */
+const LOCAL_LABEL = 'Local';
+
+/** IPv6 のリンクローカル（`fe80::/10`）。インターフェースの指定（`%eth0`）が要り、URL にできない。 */
+const LINK_LOCAL_IPV6 = /^fe[89ab][0-9a-f]:/i;
+
+/**
+ * 待ち受けのホストから、Mock の管理画面にそのまま登録できる URL の一覧を求める。
+ * `0.0.0.0` は IPv4、`::` は IPv4 と IPv6 の外部向けの IP（`internal === false`）をすべて返す（LAN、Tailscale、Docker など）。
+ * IPv6 のリンクローカルは除く。外部向けの IP がなければ `127.0.0.1` を返す。それ以外のホストはその値だけを返す。
+ * @internal
+ */
+export function serveUrls(
+  host: string,
+  port: number,
+  secure: boolean,
+  interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+): ServeUrl[] {
+  const scheme = secure ? 'https' : 'http';
+  const toUrl = (address: string) => `${scheme}://${address.includes(':') ? `[${address}]` : address}:${port}`;
+  const families = WILDCARD_HOSTS[host];
+  if (!families) return [{ label: LOCAL_LABEL, url: toUrl(host) }];
+  const urls: ServeUrl[] = [];
+  for (const [name, infos] of Object.entries(interfaces)) {
+    for (const info of infos ?? []) {
+      if (info.internal || !families.includes(info.family)) continue;
+      if (info.family === 'IPv6' && LINK_LOCAL_IPV6.test(info.address)) continue;
+      const url = toUrl(info.address);
+      if (!urls.some((entry) => entry.url === url)) urls.push({ label: name, url });
+    }
+  }
+  return urls.length > 0 ? urls : [{ label: LOCAL_LABEL, url: toUrl(FALLBACK_HOST) }];
+}
+
 /** URL の先頭（`http://host:port`）を置き換える。WebSocket の `ws://` も一緒に置き換える。 */
 function swapBase(text: string, from: string, to: string): string {
   const ws = (url: string) => url.replace(/^http/, 'ws');
@@ -107,7 +157,7 @@ export class BotTunnel {
   }
 
   /** 待ち受けを始め、Mock が接続する URL と、Bot が接続する中継の窓口の URL を返す。 */
-  async start(): Promise<{ publicUrl: string; relayUrl: string }> {
+  async start(): Promise<{ publicUrls: ServeUrl[]; relayUrl: string }> {
     const { host, port, cert, key } = this.options;
     if (Boolean(cert) !== Boolean(key)) throw new StartupError('TLS には証明書（cert）と秘密鍵（key）の両方を指定してください');
     const tls = cert && key ? { cert: readFileSync(cert), key: readFileSync(key) } : undefined;
@@ -123,8 +173,7 @@ export class BotTunnel {
     const publicPort = await listen(publicServer, port, host);
     const relayPort = await listen(relayServer, 0, '127.0.0.1');
     this.relayBase = `http://127.0.0.1:${relayPort}`;
-    const shown = host.includes(':') ? `[${host}]` : host;
-    return { publicUrl: `${secure ? 'https' : 'http'}://${shown}:${publicPort}`, relayUrl: this.relayBase };
+    return { publicUrls: serveUrls(host, publicPort, secure), relayUrl: this.relayBase };
   }
 
   /** Mock が接続するまで待つ。 */

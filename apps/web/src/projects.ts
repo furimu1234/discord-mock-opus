@@ -25,3 +25,18 @@ export function isLaunched(tests: Json | null): boolean {
 export function isActiveProject(tests: Json | null, project: Json): boolean {
   return tests?.activeBot === project.label;
 }
+
+/**
+ * ラベルを空のまま追加したときのラベル。URL はホストとポート、フォルダーは最後のフォルダーの名前。
+ * 求められなければ入力した値をそのまま使う。
+ */
+export function defaultProjectLabel(location: string, isUrl: boolean): string {
+  if (isUrl) {
+    try {
+      return new URL(location).host || location;
+    } catch {
+      return location;
+    }
+  }
+  return location.split(/[\\/]+/).filter(Boolean).pop() ?? location;
+}
