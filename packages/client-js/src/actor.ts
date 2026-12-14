@@ -1,6 +1,9 @@
 import type { InteractResult, Json } from '@dismock/server';
 import type { APIMessage, APIModalInteractionResponseCallbackData } from 'discord.js';
 import type { MockApi, MockInteractResult } from './mock-api.js';
+import { MAX_BEFORE_MS } from '#server-constants';
+import { runtime } from './runtime.js';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 /** {@link Actor} の操作のオプション。 */
 export interface ActionOptions {
@@ -14,10 +17,38 @@ export interface ActionOptions {
    * defer した後で応答せずに別のメッセージを送る Bot は、`false` にして、テストの引数の `traffic`（{@link Traffic}）で流れを検証する。
    */
   waitForReply?: boolean;
+  /**
+   * 操作の前に待つ時間（ミリ秒）。テスト画面で、押す前のボタンやモーダルを見るために使う。
+   *
+   * @remarks
+   * 待つ間、テスト画面は押すボタンや選ぶセレクトメニューを強調して表示し、`submitModal` では値を入れたモーダルを表示する
+   * （モーダルは {@link watchModal} で開いたときだけ表示する）。
+   * 待った時間はテストの `timeout` に含めない。Bot の応答を待つ `timeoutMs` は、待った後から数える。上限は 60000ms。
+   *
+   * @example
+   * ```ts
+   * test('設定パネルのボタン', {}, async ({ actor }) => {
+   *   const panel = await actor.command('settings');
+   *   // ボタンのあるメッセージを 1.5 秒見せてから押す。
+   *   const clicked = await watchModal(() => actor.click(panel, 'add', { beforeMs: 1_500 }), 3_000);
+   *   // 値を入れたモーダルを 1 秒見せてから送信する。
+   *   await actor.submitModal('add-modal', { name: 'dismock' }, { beforeMs: 1_000 });
+   *   expect(clicked.modal?.title).toBe('設定名入力');
+   * });
+   * ```
+   */
+  beforeMs?: number;
 }
 
-/** {@link ActionOptions} のうち、Mock の操作にそのまま渡すもの。 */
-const interactOptions = ({ timeoutMs, waitForReply }: ActionOptions = {}) => ({ timeoutMs, waitForReply });
+/** {@link ActionOptions} のうち、Mock の操作にそのまま渡すもの。`beforeMs` の分、テストの制限時間を延ばす。 */
+const interactOptions = ({ timeoutMs, waitForReply, beforeMs }: ActionOptions = {}) => {
+  extendTimeout(beforeMs);
+  return { timeoutMs, waitForReply, beforeMs };
+};
+
+const extendTimeout = (beforeMs: number | undefined) => {
+  if (beforeMs !== undefined && beforeMs > 0) runtime.extendTimeout?.(beforeMs);
+};
 
 /** 操作の対象のメッセージ。メッセージのオブジェクトまたは ID。 */
 export type MessageRef = Json | string;
@@ -105,7 +136,15 @@ export class Actor {
    * @param options - 操作のオプション。
    * @returns 作成されたメッセージ。Bot の応答は待たない。
    */
-  sendMessage(content: string, options?: ActionOptions): Promise<MockMessage> {
+  async sendMessage(content: string, options?: ActionOptions): Promise<MockMessage> {
+    const beforeMs = options?.beforeMs;
+    if (beforeMs !== undefined && !(beforeMs >= 0 && beforeMs <= MAX_BEFORE_MS)) {
+      throw new RangeError(`beforeMs must be between 0 and ${MAX_BEFORE_MS}`);
+    }
+    if (beforeMs !== undefined && beforeMs > 0) {
+      extendTimeout(beforeMs);
+      await sleep(beforeMs);
+    }
     return this.api.sendMessage(this.id, this.channel(options), content);
   }
 

@@ -255,6 +255,7 @@ Bot は本物の DB に接続するコードのまま動く。テストの実行
   - `actor.click(message, customId)` / `actor.select(message, customId, values)`: メッセージのボタンを押す、セレクトメニューを選択する。結果の `message` は操作したメッセージの応答後の状態、`reply` は Bot が新しく送ったメッセージ、`modal` は開いたモーダル（`submitModal` の `message` は、ボタンなどから開いたモーダルのときのそのメッセージ）。Components V2 のコンテナやセクションの中のものも操作できる。ユーザー、ロール、メンション可能、チャンネルのセレクトでは、選んだものを `resolved` に入れる。
   - 操作のオプション `waitForReply: false`: Bot が defer した時点で `kind: 'deferred'` として戻る。既定では defer の後も応答の内容が届くまで待つ。
   - `watchModal(fn, durationMs)`: `fn` の中の操作で開いたモーダルを、テスト画面に `durationMs` だけ表示し、`fn` の結果を返す。囲んでいない操作のモーダルは画面に表示しない。テストは表示の終わりを待たない。
+  - 操作のオプション `beforeMs`: 操作の前に待つ時間（上限は `MAX_BEFORE_MS`）。待つ間、テスト画面は押すボタンや選ぶセレクトメニューを強調し、`submitModal` では値を入れたモーダルを表示する。待つのは Mock（インタラクション）で、待った時間はテストの `timeout` に含めない。
 - **Bot 状態操作 & アサーション (`bot`)**:
   - `bot.users.create()` / `bot.channels.create()` / `bot.roles.create()` / `bot.guilds.create()`: ダミーデータの動的生成。
   - `bot.seed({ guilds, roles, channels, users, db })`: 初期データの一括投入。ロールやチャンネルは名前で参照できる。テストの `seed` オプションでも指定できる。

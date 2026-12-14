@@ -70,16 +70,27 @@ function reportBotError(error: unknown): void {
   }
 }
 
+/** テストの制限時間。操作の `beforeMs` で待った時間は含めないので、その分だけ期限を延ばす。 */
 async function withTimeout(action: () => unknown, timeoutMs: number): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
+  let deadline = Date.now() + timeoutMs;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Test timed out in ${timeoutMs}ms`)), timeoutMs);
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => reject(new Error(`Test timed out in ${timeoutMs}ms`)), deadline - Date.now());
+    };
+    arm();
+    runtime.extendTimeout = (ms) => {
+      deadline += ms;
+      arm();
+    };
     failCurrentTest = reject;
   });
   try {
     await Promise.race([action(), timeout]);
   } finally {
     clearTimeout(timer);
+    runtime.extendTimeout = undefined;
     failCurrentTest = undefined;
   }
 }

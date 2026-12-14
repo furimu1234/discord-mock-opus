@@ -16,6 +16,8 @@ export interface Runtime {
   /** Sapphire のように `ready` の後でコマンドを登録する Bot の、登録の完了。 */
   commandsRegistered?: Promise<unknown>;
   testClient?: unknown;
+  /** テストの操作が `beforeMs` だけ待つときに、ランナーがテストの制限時間をその分延ばす。 */
+  extendTimeout?: (ms: number) => void;
 }
 
 type Global = typeof globalThis & { [KEY]?: Runtime };

@@ -196,6 +196,11 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.85em; backgr
 .button.danger { background: var(--red); }
 .button.danger:hover:not(:disabled) { background: #a12828; }
 .select-menu { min-width: 300px; background: var(--bg-panel); }
+/* テストの操作の beforeMs の間、これから押すボタンや選ぶセレクトメニューを強調する。 */
+.message-components { display: contents; }
+.action-preview { outline: 2px solid var(--yellow); outline-offset: 2px; animation: action-preview 1s ease-in-out infinite alternate; }
+@keyframes action-preview { from { box-shadow: 0 0 0 0 rgba(245, 159, 0, 0.5); } to { box-shadow: 0 0 0 6px rgba(245, 159, 0, 0); } }
+@media (prefers-reduced-motion: reduce) { .action-preview { animation: none; } }
 .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .reaction { padding: 2px 8px; font-size: 13px; border-radius: 8px; background: var(--bg-sidebar); border: 1px solid transparent; }
 .reaction:hover { border-color: var(--text-muted); }

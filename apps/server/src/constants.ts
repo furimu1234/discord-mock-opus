@@ -116,6 +116,9 @@ export const INTERACTION_TIMEOUT_STATUS = 408;
 /** Bot が Gateway に接続していないときに、`/api/mock/interact` が待たずに返す HTTP のステータス。 */
 export const BOT_NOT_CONNECTED_STATUS = 503;
 
+/** テストの操作の `beforeMs`（操作の前に、操作する部品を画面に見せておく時間）の上限。 */
+export const MAX_BEFORE_MS = 60_000;
+
 /** モーダルの入力欄の `style`。`paragraph` は複数行。 */
 export const TextInputStyle = { short: 1, paragraph: 2 } as const;
 
