@@ -3,6 +3,7 @@ import { api, type Json } from '../api';
 import { CoverageDialog } from './CoverageDialog';
 import { ChevronIcon, FolderIcon } from './Icons';
 import { Select } from './Select';
+import { formatArgValues, TestArgsDialog } from './TestArgsDialog';
 
 const STATUS_LABELS: Record<string, string> = {
   ready: 'READY',
@@ -70,6 +71,9 @@ export function selectedProject(tests: Json | null, projectName: string | null):
   return projects.find((p) => p.name === (projectName ?? tests?.activeBot)) ?? projects[0];
 }
 
+/** 引数を定義したテスト。1 件だけ実行するときは、値を入力するモーダルを開く。 */
+const hasArgs = (test: Json) => Object.keys(test.args ?? {}).length > 0;
+
 function categoryTests(category: Category): Json[] {
   return [...category.tests, ...category.children.flatMap(categoryTests)];
 }
@@ -104,6 +108,9 @@ function TestCard({ test, result, running, onRun, onOpenDb, onOpenRun }: TestCar
       </div>
       <p className="test-description">{test.description ?? test.file}</p>
       {otherUsers.length > 0 && <p className="test-user">実行ユーザー: {otherUsers.join(', ')}</p>}
+      {result?.args && Object.keys(result.args).length > 0 && (
+        <p className="test-args">引数: {formatArgValues(result.args, test.args)}</p>
+      )}
       <div className="test-card-footer">
         {result?.durationMs !== undefined && <small>{result.durationMs}ms</small>}
         {result?.status === 'failed' && (
@@ -115,7 +122,9 @@ function TestCard({ test, result, running, onRun, onOpenDb, onOpenRun }: TestCar
         {result?.hasDb && (
           <button className="card-button secondary" aria-label={`${test.name} の DB を開く`} onClick={stop(onOpenDb)}>DB</button>
         )}
-        <button className="card-button" aria-label={`${test.name} を実行`} disabled={disabled} onClick={stop(onRun)}>▶ 実行</button>
+        <button className="card-button" aria-label={`${test.name} を実行`} disabled={disabled} onClick={stop(onRun)}>
+          {hasArgs(test) ? '▶ 実行…' : '▶ 実行'}
+        </button>
       </div>
       {expanded && result?.error && <pre className="test-error" onClick={(event) => event.stopPropagation()}>{result.error}</pre>}
     </article>
@@ -197,9 +206,13 @@ function TestList({ tests, projectName, onProject, channelId, compact = false, o
     }
   }, [runAll, running, tests?.coverage]);
 
-  const run = (ids: string[], all = false) => {
+  /** 引数の値を入力しているテスト。 */
+  const [argsTest, setArgsTest] = useState<Json | null>(null);
+
+  /** `args` はテストの ID ごとの引数の値。ないテストは既定値で実行する。 */
+  const run = (ids: string[], all = false, args?: Record<string, Json>) => {
     api
-      .post('/tests/run', { project: project?.name, ids, channelId: channelId ?? undefined })
+      .post('/tests/run', { project: project?.name, ids, channelId: channelId ?? undefined, args })
       .then(() => setRunAll(all ? 'requested' : null))
       .catch((error: Error) => onError(error.message));
   };
@@ -239,11 +252,18 @@ function TestList({ tests, projectName, onProject, channelId, compact = false, o
           collapsed={collapsed} onToggle={onToggleCategory} onRun={run}
           renderCard={(test) => (
             <TestCard key={test.id} test={test} result={results[test.id]} running={running}
-              onRun={() => run([test.id])}
+              onRun={() => (hasArgs(test) ? setArgsTest(test) : run([test.id]))}
               onOpenDb={() => onOpenDb(results[test.id]?.runId, test.id, test.name)}
               onOpenRun={() => onOpenRun(results[test.id]?.runId, test.id)} />
           )} />
       ))}
+      {argsTest && (
+        <TestArgsDialog test={{ name: argsTest.name, args: argsTest.args }} onClose={() => setArgsTest(null)}
+          onRun={(values) => {
+            setArgsTest(null);
+            run([argsTest.id], false, { [argsTest.id]: values });
+          }} />
+      )}
       {coverageOpen && tests?.coverage && (
         <CoverageDialog coverage={tests.coverage} onClose={() => setCoverageOpen(false)} onError={onError} />
       )}

@@ -5,7 +5,7 @@ import { runAgent } from './agent.js';
 import { findProjectDir, findSetup, findTests, spawnRunner } from './spawn.js';
 
 const USAGE = `使い方:
-  dismock test [ファイル名の一部...] [-t テスト名] [--setup testClient.ts] [--coverage]
+  dismock test [ファイル名の一部...] [-t テスト名] [--arg 名前=値...] [--setup testClient.ts] [--coverage]
   dismock serve [--host 127.0.0.1] [--port ${DEFAULT_SERVE_PORT}] [--cert 証明書 --key 秘密鍵] [--setup testClient.ts] [--watch]
   dismock agent [--label 表示名...] <プロジェクトのディレクトリ...>`;
 
@@ -21,10 +21,25 @@ const { values, positionals } = parseArgs({
     key: { type: 'string' },
     port: { type: 'string' },
     watch: { type: 'boolean' },
+    arg: { type: 'string', multiple: true },
   },
 });
 
 const [command, ...rest] = positionals;
+
+/** `--arg 名前=値` を名前と値にする。値の型は、テストの定義に合わせてランナーがそろえる。 */
+function parseArgFlags(flags: string[]): Record<string, string> {
+  const args: Record<string, string> = {};
+  for (const flag of flags) {
+    const separator = flag.indexOf('=');
+    if (separator <= 0) {
+      console.error(`--arg は 名前=値 の形で指定してください: ${flag}`);
+      process.exit(1);
+    }
+    args[flag.slice(0, separator)] = flag.slice(separator + 1);
+  }
+  return args;
+}
 
 if (command === 'agent' && rest.length > 0) {
   await runAgent(rest, values.label);
@@ -35,9 +50,10 @@ if (command === 'agent' && rest.length > 0) {
     console.error('テストファイルが見つかりません');
     process.exit(1);
   }
+  const cliArgs = parseArgFlags(values.arg ?? []);
   const child = spawnRunner(
     cwd,
-    { files, setup: values.setup ?? findSetup(cwd), filter: values.testNamePattern, coverage: values.coverage },
+    { files, setup: values.setup ?? findSetup(cwd), filter: values.testNamePattern, coverage: values.coverage, cliArgs },
     'inherit',
   );
   child.on('exit', (code) => process.exit(code ?? 1));

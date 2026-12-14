@@ -341,7 +341,7 @@ export class RemoteBot {
       void this.enqueue(async () => {
         let coverage: Json | null = null;
         try {
-          ({ coverage } = await this.command(TunnelCommand.run, { project: label, ids: data.ids, channelId: data.channelId ?? null }));
+          ({ coverage } = await this.command(TunnelCommand.run, { project: label, ids: data.ids, channelId: data.channelId ?? null, args: data.args ?? {} }));
         } catch (error) {
           console.error(`Bot でテストを実行できません: ${(error as Error).message}`);
         }

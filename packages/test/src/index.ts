@@ -2,10 +2,21 @@ import type { Actor, db, TestClient, TestSeed, Traffic } from '@dismock/client';
 
 export { watchModal } from '@dismock/client';
 
-import type { DEFAULT_USERS } from '#server-constants';
+import type { DEFAULT_USERS, TestArgDefinition, TestArgDefinitions } from '#server-constants';
 
 export { fn, spyOn } from 'jest-mock';
 export { DEFAULT_USERS } from '#server-constants';
+export type {
+  BooleanTestArg,
+  NumberTestArg,
+  SelectTestArg,
+  StringTestArg,
+  TestArgBase,
+  TestArgDefinition,
+  TestArgDefinitions,
+  TestArgOption,
+  TestArgValue,
+} from '#server-constants';
 export type { Clock } from './clock.js';
 export { clock } from './clock.js';
 export type { Matchers, PollApi, PollOptions, StableOptions } from './expect.js';
@@ -28,13 +39,31 @@ export type DummyUser = DefaultUser['id'] | DefaultUser['username'] | keyof Dumm
 /** `'login'` はログイン中のユーザー。 */
 export type TestUser = 'login' | DummyUser;
 
+/** 引数の定義 `D` から決まる値の型。`select` は選択肢の値のどれか。 */
+export type TestArgValueOf<D extends TestArgDefinition> = D extends { type: 'number' }
+  ? number
+  : D extends { type: 'string' }
+    ? string
+    : D extends { type: 'boolean' }
+      ? boolean
+      : D extends { type: 'select'; options: readonly (infer O)[] }
+        ? O extends string
+          ? O
+          : O extends { value: infer V }
+            ? V
+            : never
+        : never;
+
+/** 引数の定義 `A` から決まる、テスト関数の `args` の型。 */
+export type TestArgValues<A extends TestArgDefinitions> = { -readonly [K in keyof A]: TestArgValueOf<A[K]> };
+
 /**
- * テスト関数とフックに渡す値。
+ * テスト関数とフックに渡す値。`A` はテストの引数の定義。
  *
  * @remarks
  * `beforeAll` と `afterAll` に渡すのは `bot` と `db` だけで、それ以外はテストごとに決まる。
  */
-export interface TestContext {
+export interface TestContext<A extends TestArgDefinitions = TestArgDefinitions> {
   /** testClient。 */
   bot: TestClient;
   /** テストを実行するユーザー。リストを指定したときは先頭のユーザー。 */
@@ -56,6 +85,11 @@ export interface TestContext {
   traffic: Traffic;
   /** インメモリ DB。 */
   db: typeof db;
+  /**
+   * テストの引数の値。画面から 1 件だけ実行したときは入力した値、それ以外は既定値。
+   * CLI では `dismock test --arg 名前=値` で変えられる。
+   */
+  args: TestArgValues<A>;
 }
 
 declare global {
@@ -66,8 +100,8 @@ declare global {
   function async(context: Partial<TestContext>): void;
 }
 
-/** テストのオプション。 */
-export interface TestOptions {
+/** テストのオプション。`A` はテストの引数の定義。 */
+export interface TestOptions<A extends TestArgDefinitions = TestArgDefinitions> {
   /** テストを実行するユーザー。省略するとログイン中のユーザー。 */
   users?: TestUser | TestUser[];
   /** テストの制限時間。既定は 5000ms。 */
@@ -76,10 +110,28 @@ export interface TestOptions {
   description?: string;
   /** テストの前に投入する初期データ。 */
   seed?: TestSeed;
+  /**
+   * テストの引数。画面からこのテストだけを実行すると、値を入力するモーダルを開く。
+   * まとめて実行したときと CLI では既定値を使う。値はテスト関数の `args` に入る。
+   *
+   * @example
+   * ```ts
+   * test('個室リレー', {
+   *   args: {
+   *     rounds: { type: 'number', label: 'ラウンド数', default: 3, min: 1, max: 10, integer: true },
+   *     seconds: { type: 'number', label: 'ラウンド秒数', default: 30, min: 5 },
+   *     mode: { type: 'select', label: 'モード', options: ['normal', 'hard'], default: 'normal' },
+   *   },
+   * }, async ({ actor, args }) => {
+   *   await actor.command('relay', { rounds: args.rounds, seconds: args.seconds, mode: args.mode });
+   * });
+   * ```
+   */
+  args?: A;
 }
 
-/** テスト関数。 */
-export type TestFn = (context: TestContext) => unknown;
+/** テスト関数。`A` はテストの引数の定義。 */
+export type TestFn<A extends TestArgDefinitions = TestArgDefinitions> = (context: TestContext<A>) => unknown;
 /** フックの関数。 */
 export type HookFn = (context: TestContext) => unknown;
 
@@ -168,20 +220,21 @@ export const describe: DescribeApi = Object.assign((name: string, body: () => vo
   only: (name: string, body: () => void) => defineSuite(name, body, 'only'),
 });
 
-function defineTest(name: string, options: TestOptions, fn: TestFn | undefined, mode: Mode): void {
+function defineTest<A extends TestArgDefinitions>(name: string, options: TestOptions<A>, fn: TestFn<A> | undefined, mode: Mode): void {
   // テストは型を検査せずに実行するので、指定漏れはここで検出する。
-  if (typeof options !== 'object') throw new Error(`@dismock/test: ${name}: オプションを第 2 引数に指定してください`);
-  currentSuite().tests.push({ name, fn, options, mode });
+  if (typeof options !== 'object' || options === null) throw new Error(`@dismock/test: ${name}: オプションを第 2 引数に指定してください`);
+  // 引数の値はランナーが定義に合わせてそろえるので、関数は定義によらない型で持つ。
+  currentSuite().tests.push({ name, fn: fn as TestFn | undefined, options: options as TestOptions, mode });
 }
 
 /** テストを定義する関数。 */
 export interface TestDefinition {
   /**
    * @param name - テストの名前。
-   * @param options - テストのオプション。
+   * @param options - テストのオプション。`args` を指定すると、テスト関数の `args` の型が決まる。
    * @param fn - テスト関数。
    */
-  (name: string, options: TestOptions, fn: TestFn): void;
+  <const A extends TestArgDefinitions = Record<never, never>>(name: string, options: TestOptions<A>, fn: TestFn<A>): void;
 }
 
 /** `test.each` で 1 件ごとのテストを定義する関数。名前の `%s` は値に、`%i` は番号に置き換える。 */

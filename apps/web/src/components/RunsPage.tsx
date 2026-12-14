@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type Json } from '../api';
+import { formatArgValues } from './TestArgsDialog';
 
 interface RunsPageProps {
   tests: Json | null;
@@ -86,11 +87,19 @@ function TestResultRow({ test, runId, startedAt, opened, onToggle, onOpenDb }: {
       <button className="run-test-header" aria-expanded={opened} onClick={onToggle}>
         <span className={`status ${test.status}`}>{STATUS_LABELS[test.status]}</span>
         <span className="run-test-name">{label}</span>
+        {test.args && Object.keys(test.args).length > 0 && <small className="run-test-args">{formatArgValues(test.args)}</small>}
         {test.durationMs !== undefined && <small>{test.durationMs}ms</small>}
         <small>{test.traffic.length} 件の通信</small>
       </button>
       {opened && (
         <div className="run-test-body">
+          {test.args && Object.keys(test.args).length > 0 && (
+            <dl className="run-args">
+              {Object.entries(test.args).map(([name, value]) => (
+                <div key={name}><dt>{name}</dt><dd>{String(value)}</dd></div>
+              ))}
+            </dl>
+          )}
           {test.error && <pre className="test-error">{test.error}</pre>}
           {test.hasDb && (
             <button className="card-button secondary" onClick={() => onOpenDb(runId, test.id, test.name)}>終了時の DB を開く</button>

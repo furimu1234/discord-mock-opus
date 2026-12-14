@@ -30,6 +30,7 @@ pnpm web         # Mock を起動する（既定は 127.0.0.1:6470）
 pnpm test        # 起動中の Mock に testClient を接続し、テスト画面からの実行を待つ
 pnpm app         # ビルドして Mock を起動する。Bot は管理画面のボタンで起動する。Ctrl+C で終了する
 pnpm test:run    # 起動中の Mock に対して全テストを実行して終了する
+pnpm test:repo   # リポジトリ自体のテスト（test/）。Mock と fixture の Bot を自分で起動する
 pnpm typecheck   # 型チェック
 pnpm docs:dev    # ドキュメントサイトを開発サーバーで表示する
 pnpm docs:build  # ドキュメントサイトを apps/docs/.vitepress/dist に生成する

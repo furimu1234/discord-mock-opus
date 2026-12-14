@@ -263,3 +263,141 @@ export const DEFAULT_USERS = [
   { id: '1000000000000000101', username: 'alice' },
   { id: '1000000000000000102', username: 'bob' },
 ] as const;
+
+/** テストの引数（`test` の `args`）の選択肢。`label` を省略すると `value` を表示する。 */
+export interface TestArgOption {
+  /** テストに渡す値。 */
+  value: string;
+  /** 画面に表示する名前。 */
+  label?: string;
+}
+
+/** テストの引数の、種類によらない項目。 */
+export interface TestArgBase {
+  /** 画面の入力欄の名前。省略すると引数の名前を表示する。 */
+  label?: string;
+  /** 画面の入力欄の下に表示する説明。 */
+  description?: string;
+}
+
+/** 数値の引数。既定値がなければ、実行のたびに入力が必要。 */
+export interface NumberTestArg extends TestArgBase {
+  /** 引数の種類。 */
+  type: 'number';
+  /** 既定値。まとめて実行したときと CLI で使い、画面の入力欄に最初から入れる。 */
+  default?: number;
+  /** 最小値（含む）。 */
+  min?: number;
+  /** 最大値（含む）。 */
+  max?: number;
+  /** `true` にすると整数だけを受け付ける。 */
+  integer?: boolean;
+}
+
+/** 文字列の引数。既定値を省略すると空の文字列。 */
+export interface StringTestArg extends TestArgBase {
+  /** 引数の種類。 */
+  type: 'string';
+  /** 既定値。まとめて実行したときと CLI で使い、画面の入力欄に最初から入れる。 */
+  default?: string;
+  /** 画面の入力欄が空のときに表示する文字。 */
+  placeholder?: string;
+}
+
+/** 真偽値の引数。既定値を省略すると `false`。 */
+export interface BooleanTestArg extends TestArgBase {
+  /** 引数の種類。 */
+  type: 'boolean';
+  /** 既定値。まとめて実行したときと CLI で使い、画面の入力欄に最初から入れる。 */
+  default?: boolean;
+}
+
+/** 選択肢から選ぶ引数。既定値を省略すると最初の選択肢。 */
+export interface SelectTestArg extends TestArgBase {
+  /** 引数の種類。 */
+  type: 'select';
+  /** 選択肢。文字列だけを並べると、値と表示が同じになる。 */
+  options: readonly (string | TestArgOption)[];
+  /** 既定値（選択肢の値）。まとめて実行したときと CLI で使い、画面の入力欄に最初から入れる。 */
+  default?: string;
+}
+
+/** テストの引数の定義。 */
+export type TestArgDefinition = NumberTestArg | StringTestArg | BooleanTestArg | SelectTestArg;
+
+/** テストの引数の名前と定義。 */
+export type TestArgDefinitions = Readonly<Record<string, TestArgDefinition>>;
+
+/** テストの引数の値。 */
+export type TestArgValue = number | string | boolean;
+
+/** 実行するテストの ID と、そのテストの引数の入力。 */
+export type TestRunArgs = Record<string, Record<string, unknown>>;
+
+/** {@link resolveTestArgs} の結果。`errors` が空なら、`values` にすべての引数の値が入る。 */
+export interface ResolvedTestArgs {
+  values: Record<string, TestArgValue>;
+  /** 引数の名前と、値が正しくない理由。 */
+  errors: Record<string, string>;
+}
+
+/** `select` の引数の選択肢を、値と表示の組にそろえる。 */
+export const testArgOptions = (definition: SelectTestArg): Required<TestArgOption>[] =>
+  definition.options.map((option) =>
+    typeof option === 'string' ? { value: option, label: option } : { value: option.value, label: option.label ?? option.value },
+  );
+
+/** 1 つの引数の値を、定義の種類の値にそろえて確かめる。 */
+function resolveTestArg(definition: TestArgDefinition, raw: unknown): { value: TestArgValue } | { error: string } {
+  switch (definition.type) {
+    case 'number': {
+      if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return { error: '入力してください' };
+      const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : Number.NaN;
+      if (!Number.isFinite(value)) return { error: '数値を入力してください' };
+      if (definition.integer && !Number.isInteger(value)) return { error: '整数を入力してください' };
+      if (definition.min !== undefined && value < definition.min) return { error: `${definition.min} 以上にしてください` };
+      if (definition.max !== undefined && value > definition.max) return { error: `${definition.max} 以下にしてください` };
+      return { value };
+    }
+    case 'string':
+      if (raw === undefined || raw === null) return { value: '' };
+      return typeof raw === 'string' ? { value: raw } : { error: '文字列を入力してください' };
+    case 'boolean':
+      if (raw === undefined || raw === null) return { value: false };
+      if (typeof raw === 'boolean') return { value: raw };
+      if (raw === 'true' || raw === 'false') return { value: raw === 'true' };
+      return { error: 'true か false を指定してください' };
+    case 'select': {
+      const options = testArgOptions(definition);
+      const value = raw ?? options[0]?.value;
+      if (typeof value === 'string' && options.some((option) => option.value === value)) return { value };
+      return { error: `次のどれかを選んでください: ${options.map((option) => option.value).join(', ')}` };
+    }
+    default:
+      return { error: '対応していない種類の引数です' };
+  }
+}
+
+/**
+ * テストの引数の入力（画面の値、CLI の `--arg` の文字列、JSON の値）を定義の種類の値にそろえ、正しいかを確かめる。
+ * 入力にない引数は既定値を使う。数値と真偽値は文字列でも受け付ける。定義にない名前の入力はエラーにする。
+ */
+export function resolveTestArgs(definitions: TestArgDefinitions | undefined, input: Readonly<Record<string, unknown>> = {}): ResolvedTestArgs {
+  const values: Record<string, TestArgValue> = {};
+  const errors: Record<string, string> = {};
+  for (const name of Object.keys(input)) {
+    if (!definitions || !Object.hasOwn(definitions, name)) errors[name] = '定義されていない引数です';
+  }
+  for (const [name, definition] of Object.entries(definitions ?? {})) {
+    const result = resolveTestArg(definition, Object.hasOwn(input, name) ? input[name] : definition.default);
+    if ('error' in result) errors[name] = result.error;
+    else values[name] = result.value;
+  }
+  return { values, errors };
+}
+
+/** 引数のエラーを 1 行の文にする。 */
+export const formatTestArgErrors = (errors: Readonly<Record<string, string>>): string =>
+  Object.entries(errors)
+    .map(([name, error]) => `${name}: ${error}`)
+    .join('、');

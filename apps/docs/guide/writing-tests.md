@@ -53,6 +53,7 @@ describe('レベル', () => {
 | `channel` | テストを実行するチャンネル |
 | `seeded` | `seed` で追加したデータ |
 | `db` | インメモリ DB |
+| `args` | テストの引数の値（[引数を指定して実行する](#引数を指定して実行する)）。引数のないテストは `{}` |
 
 ## テストのオプション
 
@@ -70,6 +71,56 @@ test('管理者だけが実行できる', { users: 'alice', timeout: 10000 }, as
 | `timeout` | 制限時間。既定は 5000ms |
 | `description` | テストのカードに表示する説明 |
 | `seed` | テストの前に投入する初期データ |
+| `args` | テストの引数（[引数を指定して実行する](#引数を指定して実行する)） |
+
+## 引数を指定して実行する
+
+`args` にテストの引数を定義すると、実行のたびに値を変えられます。テスト画面でそのテストの「▶ 実行…」を押すと入力のモーダルが開き、既定値の入った欄を書き換えて実行できます。値はテスト関数の `args` に入り、型は定義から決まります（`select` は選択肢の値のどれか）。
+
+```ts
+test('個室リレー', {
+  args: {
+    rounds: { type: 'number', label: 'ラウンド数', default: 3, min: 1, max: 10, integer: true },
+    seconds: { type: 'number', label: 'ラウンド秒数', default: 30, min: 5 },
+    mode: { type: 'select', label: 'モード', options: ['normal', { value: 'hard', label: 'ハード' }], default: 'normal' },
+    title: { type: 'string', label: 'タイトル', placeholder: '個室リレー' },
+    dryRun: { type: 'boolean', label: '送信しない' },
+  },
+}, async ({ actor, args }) => {
+  // args.rounds: number, args.mode: 'normal' | 'hard', args.dryRun: boolean
+  await actor.command('relay', { rounds: args.rounds, seconds: args.seconds, mode: args.mode });
+});
+```
+
+| 種類 | 指定できる項目 | 既定値を省略したとき |
+|---|---|---|
+| `number` | `label`、`default`、`min`、`max`（どちらも含む）、`integer` | 入力が必要（未入力はエラー） |
+| `string` | `label`、`default`、`placeholder` | 空の文字列 |
+| `boolean` | `label`、`default` | `false` |
+| `select` | `label`、`options`、`default` | 最初の選択肢 |
+
+どの種類にも、入力欄の下に表示する `description` を指定できます。`options` は文字列か `{ value, label }` の配列です。
+
+- **まとめて実行したとき**: カテゴリーの「▶ 実行」と「全て実行」はモーダルを開かず、既定値で実行します。
+- **CLI**: `dismock test` は既定値で実行します。`--arg 名前=値` で上書きでき、その名前の引数を定義したすべてのテストに使います。
+
+  ```sh
+  npx dismock test --arg rounds=5 --arg mode=hard
+  ```
+
+- **正しくない値**: 範囲外や選択肢にない値は、画面では実行できず、CLI ではそのテストを実行せずに失敗にします（`引数が正しくありません: rounds: 10 以下にしてください`）。
+- **結果**: 実行した値は、テストケースのカードと実行結果の画面に表示されます。CLI ではテスト名の後に `(rounds=5, ...)` と出力します。
+
+定義を別のファイルに分けるときは、`as const satisfies TestArgDefinitions` を付けると、`select` の値の型が残ります。
+
+```ts
+import type { TestArgDefinitions } from '@dismock/test';
+
+export const RELAY_ARGS = {
+  rounds: { type: 'number', default: 3, min: 1 },
+  mode: { type: 'select', options: ['normal', 'hard'] },
+} as const satisfies TestArgDefinitions;
+```
 
 ## 実行するユーザー
 

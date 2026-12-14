@@ -13,6 +13,7 @@ import {
   TUNNEL_SIGNER,
   TunnelCommand,
   TunnelMessage,
+  type TestRunArgs,
 } from '#server-constants';
 import { type RawData, WebSocket, WebSocketServer } from 'ws';
 
@@ -20,7 +21,8 @@ import { type RawData, WebSocket, WebSocketServer } from 'ws';
 export interface BotSession {
   list(project: string): Promise<unknown[]>;
   /** テストを実行し、カバレッジの要約を返す。 */
-  run(project: string, ids: string[], channelId?: string): Promise<unknown>;
+  /** `args` はテストの ID ごとの引数の入力。ないテストは既定値で実行する。 */
+  run(project: string, ids: string[], channelId?: string, args?: TestRunArgs): Promise<unknown>;
   /** 最後に実行したテストのカバレッジの HTML。実行していなければ `null`。 */
   saveCoverage(project: string): Promise<Record<string, string> | null>;
 }
@@ -35,6 +37,8 @@ export interface TunnelOptions {
 }
 
 type Message = Record<string, unknown> & { type: string };
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Mock の認証を待つ時間。 */
 const AUTH_TIMEOUT_MS = 10000;
@@ -305,7 +309,8 @@ export class BotTunnel {
       else if (name === TunnelCommand.run) {
         const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
         const channelId = typeof body.channelId === 'string' ? body.channelId : undefined;
-        data = { coverage: (await session.run(project, ids, channelId)) ?? null };
+        const args = isRecord(body.args) ? (body.args as TestRunArgs) : undefined;
+        data = { coverage: (await session.run(project, ids, channelId, args)) ?? null };
       } else throw new Error(`知らない指示です: ${name}`);
       this.send({ type: TunnelMessage.commandResult, id, ok: true, data });
     } catch (error) {

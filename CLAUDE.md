@@ -124,6 +124,7 @@ Mock 側は、本番の Discord インフラや外部ネットワークに一切
 | `pnpm test` | 起動中の Mock に testClient（エージェント）を接続し、テスト画面からの実行を待つ |
 | `pnpm app` | ビルドして Mock を起動する。Bot は管理画面のボタンで起動する。Ctrl+C で終了する |
 | `pnpm test:run` | 起動中の Mock に対して全テストを実行して終了する。CI などに使う |
+| `pnpm test:repo` | リポジトリ自体のテスト（`test/`）を実行する。Mock と fixture の Bot は自分で起動するので、起動中の Mock は要らない |
 | `pnpm desktop` | 配布版と同じ 2 つのウインドウで Mock を起動する |
 | `pnpm dist` | 配布用の Mock を `release/` に作る |
 
@@ -247,6 +248,7 @@ Bot は本物の DB に接続するコードのまま動く。テストの実行
   - 書いている途中の `async ({})` でも、引数の補完にはコンテキストの値だけを表示する。
   - `users`: テストを実行するユーザー。省略時と `'login'` はログイン中のユーザー。テスト開始時に Bot を Mock Gateway へ自動でログインさせる。
   - テスト関数と `beforeEach` などのフックに `{ bot, user, actor, guild, channel, seeded, db, traffic }` を自動注入。
+  - `args`: テストの引数。`number`（`min`、`max`、`integer`）、`string`（`placeholder`）、`boolean`、`select`（`options`）で、どれも `label` と `default` を指定できる。値はテスト関数の `args` に定義から推論した型で入る。画面からそのテストだけを実行すると入力のモーダルを開き、まとめて実行したときと CLI では既定値を使う。CLI は `dismock test --arg 名前=値` で上書きできる。値の確かめ（`resolveTestArgs`）は画面、Mock、Bot のプロセスで同じ関数を使い、正しくない値は Mock が 400 で拒否し、Bot のプロセスではテストの失敗にする。実行した値は結果と実行の履歴に残す。
   - Jest と同じ `describe` / `test` / `it`、`beforeAll` / `afterAll` / `beforeEach` / `afterEach`、`.skip` / `.only` / `.todo` / `.each` を提供する。テストは `dismock test` で実行する。
 - **Actor (ダミーユーザー操作)**:
   - `actor.sendMessage(text)`: テストを実行するユーザーとしてメッセージ送信し、Bot のイベントリスナーを発火。

@@ -6,7 +6,7 @@ import { createSuite, setCurrentSuite, type HookFn, type Suite, type TestCase, t
 import { clock } from './clock.js';
 import { mergeCoverage, renderCoverage, startCoverage, summarize, takeCoverage, writeCoverage } from './coverage.js';
 import type { CoverageMap } from 'istanbul-lib-coverage';
-import { DEFAULT_HOST, DEFAULT_SERVE_PORT } from '#server-constants';
+import { DEFAULT_HOST, DEFAULT_SERVE_PORT, formatTestArgErrors, resolveTestArgs, type TestArgValue, type TestRunArgs } from '#server-constants';
 import { BotTunnel, type BotSession } from './serve.js';
 import { findTests } from './spawn.js';
 
@@ -33,11 +33,15 @@ interface RunConfig {
   /** `dismock serve` の TLS の証明書と秘密鍵のファイル。 */
   cert?: string;
   key?: string;
+  /** 画面から指定された、テストの ID ごとの引数の入力。 */
+  args?: TestRunArgs;
+  /** `dismock test --arg 名前=値` の値。その名前の引数を定義したすべてのテストに使う。 */
+  cliArgs?: Record<string, string>;
 }
 
 /** エージェントから Bot のプロセスへの指示。 */
 type AgentMessage =
-  | { type: 'run'; ids: string[]; files: string[]; channelId?: string }
+  | { type: 'run'; ids: string[]; files: string[]; channelId?: string; args?: TestRunArgs }
   | { type: 'save-coverage' };
 
 const config = JSON.parse(process.env.DISMOCK_TEST_CONFIG ?? '{"files":[]}') as RunConfig;
@@ -106,7 +110,8 @@ function hasOnly(suite: Suite): boolean {
 }
 
 function baseContext(): TestContext {
-  const context = { db } as Partial<TestContext>;
+  // 引数はテストごとに決まるので、beforeAll と afterAll には空の値を渡す。
+  const context = { db, args: {} } as Partial<TestContext>;
   const bot = runtime.testClient as TestClient | undefined;
   if (bot) context.bot = bot;
   return context as TestContext;
@@ -125,6 +130,8 @@ interface TestReport {
   status: string;
   durationMs?: number;
   error?: string;
+  /** 実行したときの引数の値。引数のないテストは送らない。 */
+  args?: Record<string, TestArgValue>;
 }
 
 function report(id: string, result: TestReport): Promise<unknown> {
@@ -167,17 +174,33 @@ function publishLiveDb(): () => void {
   };
 }
 
-async function runTest(test: TestCase, suite: Suite, title: string, id: string, context: TestContext): Promise<void> {
+/** テストの引数の入力。CLI の `--arg` のうちテストが定義した名前のものに、画面の入力を重ねる。 */
+function argInput(test: TestCase, id: string): Record<string, unknown> {
+  const definitions = test.options.args ?? {};
+  const fromCli = Object.entries(config.cliArgs ?? {}).filter(([name]) => Object.hasOwn(definitions, name));
+  return { ...Object.fromEntries(fromCli), ...config.args?.[id] };
+}
+
+const formatArgs = (values: Record<string, TestArgValue>) =>
+  Object.entries(values)
+    .map(([name, value]) => `${name}=${value}`)
+    .join(', ');
+
+async function runTest(test: TestCase, suite: Suite, name: string, id: string, context: TestContext): Promise<void> {
   const chain = ancestors(suite);
   const startedAt = Date.now();
-  await report(id, { status: 'running' });
-  const timeoutMs = test.options.timeout ?? DEFAULT_TIMEOUT_MS;
+  const { args: definitions, ...options } = test.options;
+  const { values: args, errors } = resolveTestArgs(definitions, argInput(test, id));
+  const title = definitions && Object.keys(args).length > 0 ? `${name} (${formatArgs(args)})` : name;
+  await report(id, { status: 'running', ...(definitions ? { args } : {}) });
+  const timeoutMs = options.timeout ?? DEFAULT_TIMEOUT_MS;
   const hooks = async (select: (s: Suite) => HookFn[], order: Suite[], local: TestContext) => {
     for (const s of order) for (const hook of select(s)) await hook(local);
   };
   try {
-    const prepared = await context.bot?.prepare({ ...test.options, label: title, channelId: config.channelId });
-    const local = { ...context, ...prepared } as TestContext;
+    if (Object.keys(errors).length > 0) throw new Error(`引数が正しくありません: ${formatTestArgErrors(errors)}`);
+    const prepared = await context.bot?.prepare({ ...options, label: name, channelId: config.channelId });
+    const local = { ...context, ...prepared, args } as TestContext;
     await withTimeout(async () => {
       try {
         await hooks((s) => s.beforeEach, chain, local);
@@ -255,6 +278,7 @@ function collect(file: string, suite: Suite, path: string[] = []): object[] {
     name: test.name,
     description: test.options.description,
     users: test.options.users,
+    args: test.options.args,
     skipped: !test.fn || test.mode === 'skip' || ancestors(suite).some((s) => s.mode === 'skip'),
   }));
   return [...tests, ...suite.suites.flatMap((child) => collect(file, child, name))];
@@ -280,6 +304,19 @@ async function loadTests(): Promise<LoadedFile[]> {
   return files;
 }
 
+/** テストの定義した引数の名前。 */
+function argNames(suite: Suite): string[] {
+  return [...suite.tests.flatMap((test) => Object.keys(test.options.args ?? {})), ...suite.suites.flatMap(argNames)];
+}
+
+/** どのテストも定義していない `--arg` は使われないので、打ち間違いに気付けるよう知らせる。 */
+function warnUnknownCliArgs(files: LoadedFile[]): void {
+  const defined = new Set(files.flatMap(({ root }) => argNames(root)));
+  for (const name of Object.keys(config.cliArgs ?? {})) {
+    if (!defined.has(name)) console.warn(`注意: --arg ${name} を定義したテストがありません`);
+  }
+}
+
 async function runTests(): Promise<void> {
   totals = emptyTotals();
   const testClient = runtime.testClient as TestClient | undefined;
@@ -293,6 +330,7 @@ async function runTests(): Promise<void> {
     await runSuite(file, root, onlyActive, filter);
   }
   await testClient?.endTestSession();
+  warnUnknownCliArgs(files);
   printFailures();
   console.log(`\nTests: ${totals.failed} failed, ${totals.passed} passed, ${totals.skipped} skipped`);
 }
@@ -321,10 +359,11 @@ async function startSession(testClient: TestClient | undefined): Promise<BotSess
       const files = await loadTests();
       return files.flatMap(({ file, root }) => collect(file, root));
     },
-    async run(project, ids, channelId) {
+    async run(project, ids, channelId, args) {
       config.project = project;
       config.ids = ids;
       config.channelId = channelId;
+      config.args = args;
       refreshFiles();
       try {
         await takeCoverage();
@@ -351,7 +390,7 @@ async function serveBot(testClient: TestClient | undefined): Promise<number> {
     }
     config.files = message.files;
     void session
-      .run(config.project ?? '', message.ids, message.channelId)
+      .run(config.project ?? '', message.ids, message.channelId, message.args)
       .then((coverage) => process.send?.({ type: 'done', coverage }));
   });
   console.log(MARK_READY);
