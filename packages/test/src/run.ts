@@ -365,12 +365,20 @@ async function serveTunnel(testClient: TestClient | undefined): Promise<number> 
   }
   const { token } = connection();
   const tunnel = new BotTunnel({ host, port, token, cert, key });
-  const { publicUrl, relayUrl } = await tunnel.start();
+  const { publicUrls, relayUrl } = await tunnel.start();
   // Bot と testClient は、Mock の代わりに中継の窓口へ接続する。testClient の `mockUrl` より優先する。
   runtime.overrides.url = relayUrl;
   runtime.connection = { url: relayUrl, token };
-  console.log(`dismock serve: ${publicUrl}`);
-  console.log('Mock の管理画面の Bot プロジェクトに、この URL を追加して「接続」を押してください');
+  const [only] = publicUrls;
+  if (only && publicUrls.length === 1) {
+    console.log(`dismock serve: ${only.url}`);
+    console.log('Mock の管理画面の Bot プロジェクトに、この URL を追加して「接続」を押してください');
+  } else {
+    console.log('dismock serve:');
+    const width = Math.max(...publicUrls.map((entry) => entry.label.length));
+    for (const entry of publicUrls) console.log(`  ${`${entry.label}:`.padEnd(width + 1)} ${entry.url}`);
+    console.log('Mock の管理画面の Bot プロジェクトに、Mock の PC から届く URL を 1 つ追加して「接続」を押してください');
+  }
   await tunnel.connected();
   await testClient.connect();
   tunnel.ready(await startSession(testClient));

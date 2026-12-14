@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { api, LEGAL_NOTICE, type Json } from '../api';
-import { canStartProjects, isActiveProject, isLaunched } from '../projects';
+import { canStartProjects, defaultProjectLabel, isActiveProject, isLaunched } from '../projects';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DesktopSection } from './DesktopSection';
 import { StartMenuSection } from './StartMenuSection';
@@ -74,14 +74,15 @@ function ProjectsSection({ state, tests, call, onConfirm }: {
   const add = (event: FormEvent) => {
     event.preventDefault();
     const value = location.trim();
-    if (!label.trim() || !value) return;
+    if (!value) return;
+    const name = label.trim() || defaultProjectLabel(value, isUrl);
     onConfirm({
       title: 'Bot プロジェクトの追加',
       message: isUrl
         ? `接続すると、この URL の Bot に Mock から接続し、Bot の通信を中継します。自分で起動した \`dismock serve\` の URL だけを追加してください（${value}）`
         : `起動するとこのフォルダーのコードを PC 上で実行します。信頼できるフォルダーだけを追加してください（${value}）`,
       confirmLabel: '追加',
-      action: () => api.post('/projects', isUrl ? { label, url: value } : { label, dir: value }).then(() => {
+      action: () => api.post('/projects', isUrl ? { label: name, url: value } : { label: name, dir: value }).then(() => {
         setLabel('');
         setLocation('');
       }),
@@ -102,7 +103,7 @@ function ProjectsSection({ state, tests, call, onConfirm }: {
       {launcher.error && <div className="notice">{launcher.error}</div>}
       {remote.error && <div className="notice">{remote.error}</div>}
       <form className="add-form" onSubmit={add}>
-        <input className="project-label" value={label} placeholder="ラベル" aria-label="ラベル" onChange={(event) => setLabel(event.target.value)} />
+        <input className="project-label" value={label} placeholder="ラベル（省略可）" aria-label="ラベル" onChange={(event) => setLabel(event.target.value)} />
         <select className="select project-kind" value={kind} aria-label="プロジェクトの種類" onChange={(event) => {
           setKind(event.target.value as 'dir' | 'url');
           setLocation('');

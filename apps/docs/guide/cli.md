@@ -87,6 +87,14 @@ DISMOCK_TOKEN=<Mock のトークン> npx dismock serve --watch
 export const testClient = disMock.testClient(client, { serve: { port: 7000 } });
 ```
 
+`--host` に `0.0.0.0` か `::` を指定すると、すべてのアドレスで待ち受け、このマシンの外部向けの IP の URL をすべて表示します。`0.0.0.0` は IPv4、`::` は IPv4 と IPv6（リンクローカルの `fe80::` を除く）です。LAN、Tailscale、Docker など、ネットワークが複数あるときは、Mock の PC から届く URL を 1 つ選んで登録します。外部向けの IP がないときは `127.0.0.1` を表示します。`127.0.0.1` や IP、ホスト名を指定したときは、その値だけを表示します。
+
+```
+dismock serve:
+  eth0:       http://192.168.0.10:6471
+  tailscale0: http://100.64.0.5:6471
+```
+
 #### 接続のしくみ
 
 ```
