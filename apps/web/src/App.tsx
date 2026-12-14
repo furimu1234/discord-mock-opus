@@ -5,6 +5,7 @@ import { DEFAULT_VOLUME, useVoiceAudio, useVolumes } from './audio';
 import { canViewChannel } from './permissions';
 import { latestFromOthers, MarkRead, useUnread } from './unread';
 import { type ChannelLinkTarget, DM_GUILD, OpenLinkContext } from './links';
+import { type ActionPreview, ActionPreviewContext } from './action-preview';
 import { DRAG_TYPE, isLowerHalf, moveItem, type DropTarget } from './reorder';
 import { AdminPage } from './components/AdminPage';
 import { Avatar, colorOf, displayName } from './components/Avatar';
@@ -460,6 +461,9 @@ interface WatchedModal {
 export function App() {
   const [watchedModal, setWatchedModal] = useState<WatchedModal | null>(null);
   const watchedTimer = useRef<number | undefined>(undefined);
+  const lastWatchedModal = useRef<WatchedModal | null>(null);
+  const [actionPreview, setActionPreview] = useState<ActionPreview | null>(null);
+  const previewTimer = useRef<number | undefined>(undefined);
   const onMockEvent = useCallback((type: string, data: Json) => {
     const closeWatchedAt = (closeAt: number) => {
       window.clearTimeout(watchedTimer.current);
@@ -469,14 +473,27 @@ export function App() {
       // テストの watchModal で指定した時間だけ表示する。
       const closeAt = Date.now() + data.durationMs;
       closeWatchedAt(closeAt);
-      setWatchedModal({ modal: data.modal, channelId: data.channelId, closeAt });
+      const opened = { modal: data.modal, channelId: data.channelId, closeAt };
+      lastWatchedModal.current = opened;
+      setWatchedModal(opened);
     } else if (type === 'MODAL_SUBMIT') {
-      setWatchedModal((current) => {
-        if (!current || current.modal.custom_id !== data.customId) return current;
-        const closeAt = Math.max(current.closeAt, Date.now() + WATCHED_MODAL_AFTER_SUBMIT_MS);
+      // 操作の beforeMs の間は、値を入れたモーダルを見せる。表示の時間が過ぎて閉じていても、開き直して見せる。
+      const beforeMs = Number(data.beforeMs ?? 0);
+      setWatchedModal((shown) => {
+        const last = lastWatchedModal.current;
+        const current = shown ?? (beforeMs > 0 && last?.channelId === data.channelId ? last : null);
+        if (!current || current.modal.custom_id !== data.customId) return shown;
+        // 開き直すのは、watchModal で開いてまだ送信していないモーダルだけ。
+        lastWatchedModal.current = null;
+        const closeAt = Math.max(current.closeAt, Date.now() + beforeMs + WATCHED_MODAL_AFTER_SUBMIT_MS);
         closeWatchedAt(closeAt);
         return { ...current, closeAt, values: data.fields };
       });
+    } else if (type === 'ACTION_PREVIEW') {
+      // 操作の beforeMs の間、押すボタンや選ぶセレクトメニューを強調する。
+      window.clearTimeout(previewTimer.current);
+      setActionPreview({ messageId: data.messageId, customId: data.customId, values: data.values });
+      previewTimer.current = window.setTimeout(() => setActionPreview(null), data.durationMs);
     }
   }, []);
   const { state, tests, dms, groupDms, connected } = useMockData(onMockEvent);
@@ -645,6 +662,7 @@ export function App() {
 
   return (
     <OpenLinkContext.Provider value={openLink}>
+    <ActionPreviewContext.Provider value={actionPreview}>
     <div className="app">
       <ServerRail view={current} guilds={guilds} media={state.media} onSelect={(next) => {
         // 左のアイコンから開いた DB Studio は、接続中の Bot の最新の DB を表示する。テストの DB は「DB」ボタンから開く。
@@ -801,6 +819,7 @@ export function App() {
       {toast && <div className="toast" role="alert">{toast}</div>}
       {!connected && <div className="toast warning" role="status">Mock との接続が切れました。再接続しています…</div>}
     </div>
+    </ActionPreviewContext.Provider>
     </OpenLinkContext.Provider>
   );
 }

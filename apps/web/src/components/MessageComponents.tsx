@@ -1,5 +1,6 @@
 import { BOT_NOT_CONNECTED_STATUS, ComponentType, INTERACTION_TIMEOUT_STATUS } from '@dismock/server/constants';
-import { useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActionPreviewContext } from '../action-preview';
 import { api, ApiError, type Json } from '../api';
 import { displayName } from './Avatar';
 import { renderMarkdown, type MarkdownContext } from './Markdown';
@@ -46,10 +47,17 @@ function entityOptions(component: Json, { state, guildId }: MarkdownContext): Se
   }
 }
 
-function SelectMenu({ component, options, onSelect }: { component: Json; options: SelectOption[]; onSelect: (value: string) => void }) {
+function SelectMenu({ component, options, onSelect, previewValue }: {
+  component: Json;
+  options: SelectOption[];
+  onSelect: (value: string) => void;
+  /** テストが選ぶ値。`beforeMs` の間、選んだ状態で見せる。 */
+  previewValue?: string;
+}) {
   const [value, setValue] = useState('');
   return (
-    <Select className="select-menu" label={component.placeholder} value={value} disabled={component.disabled}
+    <Select className={previewValue !== undefined ? 'select-menu action-preview' : 'select-menu'} label={component.placeholder}
+      value={previewValue ?? value} disabled={component.disabled}
       placeholder={component.placeholder ?? '選択してください'} options={options}
       onChange={(next) => {
         setValue(next);
@@ -69,6 +77,13 @@ function mediaUrl(message: Json, url: string | undefined): string | undefined {
 export function MessageComponents({ message, context, userId, onResult, onError }: ComponentsProps) {
   /** Bot が応答しなかった理由。Discord と同じく、部品の下に表示する。 */
   const [failure, setFailure] = useState<string | null>(null);
+  // テストの操作の beforeMs の間、押すボタンや選ぶセレクトメニューを強調し、見える位置に出す。
+  const preview = useContext(ActionPreviewContext);
+  const previewed = preview && preview.messageId === message.id ? preview.customId : undefined;
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (previewed) container.current?.querySelector('.action-preview')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [previewed]);
   const interact = (kind: string, customId: string, values?: string[]) => {
     setFailure(null);
     api
@@ -91,7 +106,8 @@ export function MessageComponents({ message, context, userId, onResult, onError 
           return <a key={key} className={`button ${style}`} href={component.url} target="_blank" rel="noreferrer">{label}</a>;
         }
         return (
-          <button key={key} className={`button ${style}`} disabled={component.disabled} onClick={() => interact('button', component.custom_id)}>
+          <button key={key} type="button" className={`button ${style}${previewed === component.custom_id ? ' action-preview' : ''}`} disabled={component.disabled}
+            onClick={() => interact('button', component.custom_id)}>
             {label}
           </button>
         );
@@ -103,7 +119,8 @@ export function MessageComponents({ message, context, userId, onResult, onError 
       case ComponentType.channelSelect:
         return (
           <SelectMenu key={key} component={component} options={entityOptions(component, context)}
-            onSelect={(value) => interact('select', component.custom_id, [value])} />
+            onSelect={(value) => interact('select', component.custom_id, [value])}
+            previewValue={previewed === component.custom_id ? (preview?.values?.[0] ?? '') : undefined} />
         );
       case ComponentType.section:
         return (
@@ -149,9 +166,9 @@ export function MessageComponents({ message, context, userId, onResult, onError 
   };
 
   return (
-    <>
+    <div ref={container} className="message-components">
       {(message.components as Json[]).map(render)}
       {failure && <div className="interaction-failed" role="alert">{failure}</div>}
-    </>
+    </div>
   );
 }

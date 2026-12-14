@@ -1,6 +1,7 @@
-import { BOT_NOT_CONNECTED_STATUS, CHAT_INPUT_COMMAND_TYPE, ComponentType, INTERACTION_TIMEOUT_STATUS, MESSAGE_COMMAND_TYPE, MessageFlag, USER_COMMAND_TYPE } from './constants.js';
+import { BOT_NOT_CONNECTED_STATUS, CHAT_INPUT_COMMAND_TYPE, ComponentType, INTERACTION_TIMEOUT_STATUS, MAX_BEFORE_MS, MESSAGE_COMMAND_TYPE, MessageFlag, USER_COMMAND_TYPE } from './constants.js';
 import { randomBytes } from 'node:crypto';
-import { NotFound, snowflake, type Json, type Store } from './store.js';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { BadRequest, NotFound, snowflake, type Json, type Store } from './store.js';
 
 const InteractionType = { command: 2, component: 3, modal: 5 } as const;
 const CallbackType = {
@@ -34,6 +35,11 @@ export interface InteractRequest {
   waitForReply?: boolean;
   /** テストの `watchModal` の中の操作で、開いたモーダルを画面に表示しておく時間。ないときは画面に表示しない。 */
   watchModalMs?: number;
+  /**
+   * 操作の前に待つ時間。テストの操作では、その間、押すボタンや選ぶセレクトメニュー、送信するモーダルの値を画面に見せる。
+   * 上限は `MAX_BEFORE_MS`。
+   */
+  beforeMs?: number;
 }
 
 /** インタラクションに対する Bot の応答。 */
@@ -123,23 +129,40 @@ export class Interactions {
   /** `watched` はテストの操作で、`watchModalMs` があれば開いたモーダルと送信した値を画面に見せる。 */
   async interact(request: InteractRequest, watched = false): Promise<InteractResult> {
     const { store } = this;
-    if (!this.isBotConnected()) {
-      throw Object.assign(new Error('The application is not connected to the gateway'), { status: BOT_NOT_CONNECTED_STATUS, code: 0 });
+    const beforeMs = request.beforeMs ?? 0;
+    if (typeof beforeMs !== 'number' || !Number.isFinite(beforeMs) || beforeMs < 0 || beforeMs > MAX_BEFORE_MS) {
+      throw new BadRequest(`beforeMs must be between 0 and ${MAX_BEFORE_MS}`);
     }
+    this.requireBotConnected();
     const user = store.requireUser(request.userId);
     // モーダルの送信は、指定によらずモーダルを開いたチャンネルで行う。
     const modalSource = request.kind === 'modal' ? this.takeModalSource(user.id, request.customId) : undefined;
     const channel = store.requireChannel(modalSource?.channelId ?? request.channelId);
-    const id = snowflake();
-    const token = randomBytes(24).toString('base64url');
-    const payload = this.buildPayload(request, id, token, user, channel, modalSource?.messageId);
-    const timeoutMs = request.timeoutMs ?? 3000;
     // DM の内容は宛先のログインでしか見られないので、画面には配信しない。
     const shown = watched && channel.guild_id !== undefined;
-    // 送信した値は、画面が表示しているモーダルのときだけ画面が使う。
+    // 送信した値は、画面が表示しているモーダルのときだけ画面が使う。`beforeMs` の間は値を入れたモーダルを見せる。
     if (shown && request.kind === 'modal') {
-      store.emit('ui', 'MODAL_SUBMIT', { channelId: channel.id, customId: request.customId, fields: request.fields ?? {} });
+      store.emit('ui', 'MODAL_SUBMIT', { channelId: channel.id, customId: request.customId, fields: request.fields ?? {}, beforeMs });
     }
+    if (beforeMs > 0) {
+      if (shown && (request.kind === 'button' || request.kind === 'select') && request.messageId) {
+        store.emit('ui', 'ACTION_PREVIEW', {
+          channelId: channel.id,
+          messageId: request.messageId,
+          customId: request.customId,
+          values: request.values,
+          durationMs: beforeMs,
+        });
+      }
+      await sleep(beforeMs);
+      // 待っている間に Bot が切断していれば、応答を待たずに返す。
+      this.requireBotConnected();
+    }
+    const id = snowflake();
+    const token = randomBytes(24).toString('base64url');
+    // メッセージは待った後の状態で送る（待つ間に Bot が編集していることがある）。
+    const payload = this.buildPayload(request, id, token, user, channel, modalSource?.messageId);
+    const timeoutMs = request.timeoutMs ?? 3000;
 
     return new Promise<InteractResult>((resolve, reject) => {
       const expireAfter = (delayMs: number) =>
@@ -177,6 +200,12 @@ export class Interactions {
   }
 
   /** ボタンなどから開いたモーダルの、開いたチャンネルとメッセージ。一度の送信で使い切る。 */
+  private requireBotConnected(): void {
+    if (!this.isBotConnected()) {
+      throw Object.assign(new Error('The application is not connected to the gateway'), { status: BOT_NOT_CONNECTED_STATUS, code: 0 });
+    }
+  }
+
   private takeModalSource(userId: string, customId: string | undefined) {
     const key = modalSourceKey(userId, customId);
     const source = this.modalSources.get(key);
