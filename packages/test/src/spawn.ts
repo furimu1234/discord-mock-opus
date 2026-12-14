@@ -51,6 +51,8 @@ export interface RunnerConfig {
   key?: string;
   /** Bot やテストのファイルが変わると、Node の `--watch` でプロセスを起動し直す。 */
   watch?: boolean;
+  /** `dismock test --arg 名前=値` の値。 */
+  cliArgs?: Record<string, string>;
 }
 
 /** Bot のコードを差し替えるフックを読み込んだ Node でランナーを起動する。 */

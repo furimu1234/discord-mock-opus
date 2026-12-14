@@ -475,6 +475,16 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.85em; backgr
 .dialog .field textarea { resize: vertical; font: inherit; color: var(--text); background: rgba(0, 0, 0, 0.28); border: 1px solid var(--hairline); border-radius: var(--radius-s); padding: 7px 10px; outline: none; }
 .field-required { color: var(--red); }
 .field-description { color: var(--text-muted); }
+.field-error { color: var(--red-text); }
+.field.invalid input { border-color: var(--red); }
+.test-args-dialog .field input { width: 100%; }
+.test-args-dialog .dialog-note-button { margin-right: auto; }
+.test-args { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.run-test-args { color: var(--text-muted); overflow-wrap: anywhere; }
+.run-args { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 8px; font-size: 13px; }
+.run-args div { display: flex; gap: 6px; }
+.run-args dt { color: var(--text-muted); }
+.run-args dd { margin: 0; color: var(--text-strong); font-family: ui-monospace, Consolas, monospace; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .dialog-note { margin-right: auto; align-self: center; color: var(--text-muted); font-size: 13px; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 10px 18px; background: rgba(218, 55, 60, 0.92); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: #fff; border-radius: 999px; box-shadow: var(--shadow-l); z-index: 30; max-width: 80vw; }

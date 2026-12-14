@@ -1,5 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
+import { formatTestArgErrors, resolveTestArgs, type TestArgDefinitions, type TestArgValue, type TestRunArgs } from './constants.js';
 import { snowflake, type Json, type Store } from './store.js';
 
 const MAX_RUNS = 100;
@@ -19,7 +20,10 @@ export interface TestCaseInfo {
   /** テストを実行するユーザーの指定。省略するとログイン中のユーザー。 */
   users?: string | string[];
   skipped: boolean;
+  /** テストの引数の定義。画面は 1 件の実行のときに入力のモーダルを開く。 */
+  args?: TestArgDefinitions;
 }
+
 
 export interface TestProject {
   name: string;
@@ -34,6 +38,8 @@ export interface TestResult {
   hasDb?: boolean;
   /** このテストを最後に実行した履歴の ID。 */
   runId?: string;
+  /** 実行したときの引数の値。引数のないテストにはない。 */
+  args?: Record<string, TestArgValue>;
 }
 
 /** テスト中の Bot の通信。`rest` は Bot からの API、`gateway` は Bot への配信。 */
@@ -170,22 +176,37 @@ export class TestRegistry {
     this.notify();
   }
 
-  /** `channelId` は画面で開いているチャンネルで、テストの実行先になる。 */
-  requestRun(project: string, ids: string[], channelId?: string): void {
+  /**
+   * `channelId` は画面で開いているチャンネルで、テストの実行先になる。
+   * `args` はテストの ID ごとの引数の入力で、ないテストは既定値で実行する。正しくない入力は実行せずに 400 を返す。
+   */
+  requestRun(project: string, ids: string[], channelId?: string, args: TestRunArgs = {}): void {
     if (!this.agentConnected) throw Object.assign(new Error('testClient が起動していません'), { status: 409 });
     if (this.runningProject) throw Object.assign(new Error('テストの実行中です'), { status: 409 });
     if (ids.length === 0) throw new Error('テストケースを選択してください');
+    const cases = this.projects.find((p) => p.name === project)?.tests ?? [];
+    const resolved: Record<string, Record<string, TestArgValue> | undefined> = {};
+    for (const id of ids) {
+      const definitions = cases.find((test) => test.id === id)?.args;
+      // 一覧に引数がない古い @dismock/test のテストは、入力がなければ確かめない。
+      if (!definitions && !args[id]) continue;
+      const { values, errors } = resolveTestArgs(definitions, args[id]);
+      if (Object.keys(errors).length > 0) {
+        throw Object.assign(new Error(`引数が正しくありません: ${formatTestArgErrors(errors)}`), { status: 400 });
+      }
+      resolved[id] = values;
+    }
     this.runningProject = project;
-    const run = this.createRun(project, ids);
+    const run = this.createRun(project, ids, resolved);
     this.results[project] = {
       ...this.results[project],
-      ...Object.fromEntries(ids.map((id) => [id, { status: 'queued' as const, runId: run.id }])),
+      ...Object.fromEntries(ids.map((id) => [id, { status: 'queued' as const, runId: run.id, args: resolved[id] }])),
     };
     this.notify();
-    this.store.emit('ui', 'TEST_RUN', { project, ids, channelId });
+    this.store.emit('ui', 'TEST_RUN', { project, ids, channelId, args: resolved });
   }
 
-  private createRun(project: string, ids: string[]): TestRun {
+  private createRun(project: string, ids: string[], args: Record<string, Record<string, TestArgValue> | undefined> = {}): TestRun {
     const cases = this.projects.find((p) => p.name === project)?.tests ?? [];
     const run: TestRun = {
       id: snowflake(),
@@ -194,7 +215,7 @@ export class TestRegistry {
       finishedAt: null,
       tests: ids.map((id) => {
         const info = cases.find((test) => test.id === id);
-        return { id, name: info?.name ?? id, suite: info?.suite ?? [], status: 'queued', traffic: [] };
+        return { id, name: info?.name ?? id, suite: info?.suite ?? [], status: 'queued', traffic: [], args: args[id] };
       }),
     };
     this.runs = [run, ...this.runs].slice(0, MAX_RUNS);
@@ -204,7 +225,9 @@ export class TestRegistry {
   report(project: string, id: string, result: TestResult, db?: Json[]): void {
     const run = this.runs.find((r) => r.project === project && r.finishedAt === null);
     const entry = run?.tests.find((test) => test.id === id);
-    const finished = { ...result, hasDb: Boolean(db?.length), runId: run?.id };
+    // 引数の値は実行を始めたときに Bot のプロセスが報告する。終わったときの報告にはないので、前の値を残す。
+    const args = result.args ?? this.results[project]?.[id]?.args;
+    const finished = { ...result, hasDb: Boolean(db?.length), runId: run?.id, args };
     (this.results[project] ??= {})[id] = finished;
     if (entry) {
       Object.assign(entry, finished);

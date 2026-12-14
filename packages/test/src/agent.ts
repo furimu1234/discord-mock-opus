@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { connection, StartupError } from '@dismock/client';
-import { STARTUP_ERROR_PREFIX } from '#server-constants';
+import { STARTUP_ERROR_PREFIX, type TestRunArgs } from '#server-constants';
 import { EXIT_STARTUP_FAILURE, MARK_LIST, MARK_READY } from './constants.js';
 import { findProjectDir, findSetup, findTests, spawnRunner } from './spawn.js';
 
@@ -17,7 +17,8 @@ interface Project {
 
 interface AgentEvent {
   type: string;
-  data: { project?: string; ids?: string[]; channelId?: string };
+  /** `args` はテストの ID ごとの引数の値。 */
+  data: { project?: string; ids?: string[]; channelId?: string; args?: TestRunArgs };
 }
 
 /** Bot のプロセスからの返事。 */
@@ -162,13 +163,13 @@ async function switchBot(project: Project): Promise<void> {
 }
 
 /** Bot のプロセスの中でテストを実行する。DB を引き継ぐため、そのプロジェクトの Bot に接続する。 */
-async function runTests(project: Project, ids: string[], channelId?: string): Promise<void> {
+async function runTests(project: Project, ids: string[], channelId?: string, args?: TestRunArgs): Promise<void> {
   if (bot?.project !== project.name) await switchBot(project);
   const child = bot?.child;
   let coverage: unknown;
   if (child) {
     const done = reply(child, 'done');
-    child.send({ type: 'run', ids, files: findTests(project.dir), channelId });
+    child.send({ type: 'run', ids, files: findTests(project.dir), channelId, args });
     coverage = (await done)?.coverage;
   }
   if (!bot) await switchBot(project);
@@ -236,7 +237,7 @@ export async function runAgent(dirs: string[], labels: string[] = []): Promise<v
   const onEvent = (event: AgentEvent) => {
     if (event.type === 'STATE_SYNC') refreshUserTypes();
     const project = find(event.data.project);
-    if (event.type === 'TEST_RUN' && project) enqueue(() => runTests(project, event.data.ids ?? [], event.data.channelId));
+    if (event.type === 'TEST_RUN' && project) enqueue(() => runTests(project, event.data.ids ?? [], event.data.channelId, event.data.args));
     if (event.type === 'BOT_SELECT' && project) enqueue(() => switchBot(project).then(() => registerAll(projects)));
     if (event.type === 'BOT_STOP') enqueue(() => stopBot().then(() => registerAll(projects)));
     if (event.type === 'TEST_RELOAD') enqueue(() => registerAll(projects));

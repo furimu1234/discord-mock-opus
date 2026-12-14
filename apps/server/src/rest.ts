@@ -505,7 +505,7 @@ export class Rest {
       return { ok: true };
     });
     mock('POST', '/tests/run', ({ body }) => {
-      tests.requestRun(body.project, body.ids, body.channelId);
+      tests.requestRun(body.project, body.ids, body.channelId, body.args ?? {});
       return { ok: true };
     });
     mock('POST', '/tests/report', ({ body }) => {

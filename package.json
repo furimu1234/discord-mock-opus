@@ -11,6 +11,7 @@
     "web": "pnpm --filter @dismock/server --filter @dismock/web run build && node apps/server/bin/dismock-server.js",
     "test": "pnpm run build && node packages/test/bin/dismock.js agent examples/*",
     "test:run": "pnpm run build && node scripts/run-tests.mjs",
+    "test:repo": "pnpm run build && tsc -p test/types && node --test --test-concurrency=1 'test/*.test.mjs'",
     "app": "node scripts/app.mjs",
     "desktop": "pnpm run build && node scripts/desktop.mjs",
     "dist": "pnpm run build && node scripts/dist.mjs",
